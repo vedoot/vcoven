@@ -645,18 +645,19 @@ def build_inject(spec: BuildSpec, template: Template) -> None:
 # ─── CLI ──────────────────────────────────────────────────────────────────────
 
 def parse_title_id(s: str) -> int:
-    """Parse a title ID — 16 hex chars, optionally with leading 0x."""
+    """Apply the same GBA VC title ID constraints as the web builder."""
+    if not isinstance(s, str):
+        raise argparse.ArgumentTypeError('Use a quoted title ID, e.g. "0004000000F12300".')
     s = s.strip().lower()
     if s.startswith("0x"):
         s = s[2:]
-    if not re.fullmatch(r"[0-9a-f]{16}", s):
+    # See issue #2 and CHANGELOG.md for HOME Menu and PM launch errors.
+    if not re.fullmatch(r"0004000000[0-9a-f]{4}00", s):
         raise argparse.ArgumentTypeError(
-            f"Title ID must be 16 hex digits (got '{s}', {len(s)} chars)"
+            f"Invalid GBA VC title ID '{s}'. Use 0004000000XXXX00 with four hex digits "
+            "and an unused ID, e.g. 0004000000F12300."
         )
-    try:
-        return int(s, 16)
-    except ValueError as e:
-        raise argparse.ArgumentTypeError(f"Invalid title ID: {e}")
+    return int(s, 16)
 
 SAVE_TYPE_NAMES = {
     "auto":      None,
@@ -809,7 +810,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--long-title", help="Long description (defaults to --title)")
     p_build.add_argument("-p", "--publisher", default="Homebrew", help="Publisher name")
     p_build.add_argument("--title-id", type=parse_title_id, required=True,
-                         help="16-hex-digit title ID, e.g. 0004000000F00200")
+                         help="Unused GBA VC title ID in the form 0004000000XXXX00, e.g. 0004000000F00200")
     p_build.add_argument("--product-code", default="CTR-N-HMBW",
                          help="Product code, max 16 chars (e.g. CTR-N-EMER)")
     p_build.add_argument("--icon", required=True,

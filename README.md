@@ -169,7 +169,7 @@ vcoven build my-game.gba \
 
 Required flags:
 - `--title` — short display name (shown under the home menu icon)
-- `--title-id` — 16 hex digits. Pick something in an unused range (e.g. `0004000000F00X00`) so you don't collide with installed titles.
+- `--title-id` — Use `0004000000XXXX00` with four hexadecimal digits in place of XXXX. Choose an unused ID for each game, for example `0004000000F00100`. Quote the ID in TOML to keep the leading zeros.
 - `--icon` — path to a square-ish image (PNG/JPG). Auto-cropped and resized to 24×24 and 48×48.
 - `--banner` — path to a banner image (any aspect). Letterboxed onto a 256×128 canvas for the top-screen banner.
 
@@ -234,6 +234,10 @@ NCCH headers have **two title-ID-like fields**:
 The home menu uses **partition ID** for title lookup. If you patch only `programId`, the home menu finds the title but trips over the mismatch and crashes when displaying or launching it.
 
 **Fix:** Patch both 0x108 and 0x118 with the new title ID. We discovered this from a Luma3DS crash dump that showed the `menu` (home menu) process was the one crashing.
+
+### HOME Menu ErrDisp 0xC8804478
+
+If HOME Menu reports [this error](https://github.com/vedoot/vcoven/issues/2), inspect the CIA with `ctrtool game.cia`. Compare its TitleId, Program id and Jump id. The process ID on the error screen belongs to HOME Menu. The [project changelog](CHANGELOG.md) documents launch failures with incompatible title IDs. The web, CLI and batch inputs now enforce the same format. If an older build used an incompatible ID, back up existing saves and rebuild with an unused ID. A new ID has separate save data. If the error persists, report the CIA title ID and the build version.
 
 ### Bug 4: JumpId in exheader still pointing to donor
 

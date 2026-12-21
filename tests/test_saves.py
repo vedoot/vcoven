@@ -1,3 +1,4 @@
+import argparse
 import struct
 import subprocess
 import tempfile
@@ -10,6 +11,19 @@ import vcoven as vc
 ROOT = Path(vc.__file__).parent
 CONFIG = (ROOT / 'template/config_block.bin').read_bytes()
 EXHEADER = (ROOT / 'template/exheader.bin').read_bytes()
+
+
+class TitleIdTests(unittest.TestCase):
+    def test_valid_title_ids(self):
+        for value in ("0004000000F12300", " 0x0004000000f12300 "):
+            self.assertEqual(vc.parse_title_id(value), 0x0004000000F12300)
+        self.assertEqual(vc.parse_title_id("0004000000BEAD00"), 0x0004000000BEAD00)
+
+    def test_reject_incompatible_title_ids(self):
+        for value in ("00040000F123F123", "0004000001F12300", "0004000000F12301",
+                      "0004003000008F02", "0004000000ZZZZ00", "1234", 1234):
+            with self.subTest(value=value), self.assertRaises(argparse.ArgumentTypeError):
+                vc.parse_title_id(value)
 
 
 class SaveTests(unittest.TestCase):
@@ -103,6 +117,8 @@ class SaveTests(unittest.TestCase):
                                         override, root/'audio.wav')
                     vc.build_inject(spec, vc.load_bundled_template())
                     report = subprocess.check_output([vc.find_tool('ctrtool'), str(out)], text=True)
+                    for field in ('TitleId', 'Program id', 'Jump id'):
+                        self.assertRegex(report.lower(), field.lower() + r':\s+0004000000f12300')
                     self.assertRegex(report, r'SaveDataSize:\s+' + size)
                     cia = out.read_bytes()
                     footer = cia.index(bytes(rom)) + len(rom)
