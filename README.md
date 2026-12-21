@@ -113,7 +113,7 @@ flowchart TD
     T[Bundled template:<br/>NCCH header,<br/>exheader,<br/>icon.icn SMDH,<br/>romfs IVFC] --> D
     USER[User flags:<br/>title, publisher,<br/>title ID, colors] --> D
     C --> D[Patch in Python:<br/>• NCCH header partition+program ID<br/>• NCCH header product code<br/>• NCCH header NoCrypto flag<br/>• Exheader JumpId + ProgramId<br/>• SMDH titles all 16 langs<br/>• SMDH icon 24×24 and 48×48 swizzled RGB565]
-    D --> E[Generate banner:<br/>letterbox user image to 256×128,<br/>silent WAV, run bannertool]
+    D --> E[Generate banner:<br/>letterbox user image to 256×128,<br/>optional WAV, run bannertool]
     E --> F[Pack ExeFS in Python:<br/>file table + Morton-order layout]
     F --> G[3dstool ctf cxi --not-encrypt<br/>assemble CXI from header/exheader/exefs/romfs]
     G --> H[Recompute NCCH hashes<br/>SHA256 of exheader, exefs, romfs<br/>+ restore NoCrypto flag]
@@ -177,7 +177,7 @@ Optional:
 - `--long-title` — full description (defaults to `--title`)
 - `--publisher` — publisher string (defaults to "Homebrew")
 - `--product-code` — internal code, max 16 chars (defaults to "CTR-N-HMBW")
-- `--save-type` — `auto` (default), `flash1m`, `flash512`, `eeprom8`, `eeprom64`, `sram`, `none`
+- `--save-type` — `auto` (default), `flash1m` (128 KiB Macronix + RTC), `flash1m-no-rtc`, `flash1m-sanyo-rtc`, `flash1m-sanyo`, `flash512`, `eeprom4` (512 bytes, legacy alias `eeprom8`), `eeprom64` (8 KiB), `sram`, `none`
 
 ### Build many at once
 
@@ -294,7 +294,21 @@ Layout in `code.bin`:
 +----------------------------------+ EOF
 ```
 
-vcoven keeps the template's config block (LUT, sleep mask, save performance settings) and only updates `rom_size` and `save_type` for the new ROM. The save type is auto-detected by scanning the ROM for save signature strings (`EEPROM_V`, `FLASH1M_V`, `FLASH512_V`, `SRAM_V`).
+### GBA boot header
+
+When the standard boot logo and fixed byte are present, VCoven recalculates an incorrect header complement at 0xBD in the packaged copy only. The input file stays unchanged. A valid header does not guarantee that a patch was applied to the intended base ROM.
+
+### Save detection and allocation
+
+VCoven writes the ROM size, save chip and chip timings into the AGB_FIRM configuration. EEPROM ROMs larger than 16 MiB use IDs 1 and 3. The original US and European releases of The Legacy of Goku are identified by serial and SHA-1 before scanning for library signatures. The library version is only a hint for EEPROM capacity. Check the game's documentation if auto detection selects the wrong size. Missing or conflicting signatures require an explicit choice. Use `--save-type none` only for games without saves.
+
+The SD save allocation is a separate field at exheader offset `0x1C0`. Flash 1 Mbit (128 KiB) needs two 128 KiB slots with 512-byte headers, or `0x40400` bytes. Other supported chips use the `0x30000` minimum. See [3dbrew](https://www.3dbrew.org/wiki/3DS_Virtual_Console), [the container calculation and timing tables](https://github.com/lxwiq/gba-to-3ds-cia/blob/main/crates/core/src/vc.rs), and [open_agb_firm detection](https://github.com/profi200/open_agb_firm/blob/master/source/arm11/save_type.c).
+
+For a previously installed build, back up the save first. Test the rebuilt CIA under a fresh, unused title ID so the console creates a new container. The new ID has separate save data. VCoven does not migrate existing saves. Save in-game, exit normally through HOME, reopen and verify progress, then repeat after a reboot.
+
+Optional build flags include `--sound FILE.wav` (16-bit mono/stereo PCM, 8–48 kHz, up to three seconds) and `--sleep-mask 0x304` (L+R+Select for games that already support that sleep combination). Batch entries accept `sound` and `sleep_mask`.
+
+Run `python3 -m unittest discover -s tests -v` with Pillow installed. The CIA integration test requires the native tools and uses synthetic input.
 
 ---
 
@@ -365,7 +379,7 @@ You bring your own ROMs. vcoven does not distribute or facilitate the download o
 
 **Later:**
 - [ ] **Animated banners** — currently the banner is a static PNG wrapped in CGFX. Real Nintendo banners have rotation/animation keyframes baked into the CGFX. Doable via surgical CGFX texture swap.
-- [ ] **Custom audio** in the banner (currently silent WAV)
+- [x] **Custom banner audio** with an optional PCM WAV
 - [ ] **Region/language-specific titles** (currently all 16 SMDH slots get the same English text)
 - [ ] **Save data import** from emulator `.sav` files
 - [ ] **RSF-based scratch build** — eliminate the donor template entirely by constructing the NCCH from scratch with `makerom`'s RSF format
