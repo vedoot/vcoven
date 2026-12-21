@@ -308,6 +308,15 @@ VCoven writes the ROM size, save chip and chip timings into the AGB_FIRM configu
 
 The SD save allocation is a separate field at exheader offset `0x1C0`. Flash 1 Mbit (128 KiB) needs two 128 KiB slots with 512-byte headers, or `0x40400` bytes. Other supported chips use the `0x30000` minimum. See [3dbrew](https://www.3dbrew.org/wiki/3DS_Virtual_Console), [the container calculation and timing tables](https://github.com/lxwiq/gba-to-3ds-cia/blob/main/crates/core/src/vc.rs), and [open_agb_firm detection](https://github.com/profi200/open_agb_firm/blob/master/source/arm11/save_type.c).
 
+### FBI shows 0xC8A04555 when browsing save data
+
+[Issue #9](https://github.com/vedoot/vcoven/issues/9) describes two symptoms. Check them separately.
+
+- **FBI cannot browse the save.** [FBI's Browse Save Data action](https://github.com/Steveice10/FBI/blob/master/source/fbi/action/browsetitlesavedata.c) requests a regular 3DS user save archive. [GBA Virtual Console uses its own save format](https://www.3dbrew.org/wiki/3DS_Virtual_Console#NAND_Savegame_on_SD). This error alone does not show that progress was lost. Switching between QR and SD installation will not change the format.
+- **The game loses progress.** Save in-game, exit normally via HOME, then reopen the same title and load the save. Repeat after powering off and restarting. If progress survives, keep the installation. If it disappears, check the selected save chip and the CIA allocation above.
+
+To back up a save, use [Checkpoint 4.0 or later](https://github.com/FlagBrew/Checkpoint/releases/tag/v4.0.0) or [GodMode9's GBA VC backup procedure](https://3ds.hacks.guide/dumping-titles-and-game-cartridges.html#backup-gba-vc-saves). With GodMode9, launch and exit the target game last, then select `[S:] SYSNAND VIRTUAL` → `agbsave.bin` → `AGBSAVE options...` → `Dump GBA VC save`. Confirm the backup in `/gm9/out` before changing the installation.
+
 For a previously installed build, back up the save first. Test the rebuilt CIA under a fresh, unused title ID so the console creates a new container. The new ID has separate save data. VCoven does not migrate existing saves. Save in-game, exit normally through HOME, reopen and verify progress, then repeat after a reboot.
 
 Optional build flags include `--sound FILE.wav` (16-bit mono/stereo PCM, 8–48 kHz, up to three seconds) and `--sleep-mask 0x304` (L+R+Select for games that already support that sleep combination). Batch entries accept `sound` and `sleep_mask`.
