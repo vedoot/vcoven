@@ -5,6 +5,7 @@ Optionally uploads to GCS for QR code install via FBI.
 """
 
 import os
+import re
 import sys
 import uuid
 import json
@@ -143,13 +144,16 @@ def build_from_gcs():
     rom_path_gcs = data.get('romPath')
     icon_path_gcs = data.get('iconPath')
     banner_path_gcs = data.get('bannerPath')
+    sound_path_gcs = data.get('soundPath')
+    if sound_path_gcs and not re.fullmatch(r'uploads/[a-f0-9]{32}/[^/]+', sound_path_gcs):
+        return jsonify({'error': 'Invalid sound upload'}), 400
     title = data.get('title', '').strip()
     title_id = data.get('titleId', '').strip()
 
     if not all([rom_path_gcs, icon_path_gcs, banner_path_gcs, title, title_id]):
         return jsonify({'error': 'Missing required fields'}), 400
-    if len(title_id) != 16:
-        return jsonify({'error': 'Title ID must be 16 hex digits'}), 400
+    if not re.fullmatch(r'0004000000[0-9a-fA-F]{4}00', title_id):
+        return jsonify({'error': 'Use a title ID like 0004000000F12300'}), 400
 
     long_title = data.get('longTitle', '').strip()
     publisher = data.get('publisher', 'Homebrew').strip()
@@ -184,12 +188,21 @@ def build_from_gcs():
             '--product-code', product_code,
             '-o', output_path,
         ]
+        if data.get('rotateCartridge') is True:
+            cmd.append('--rotate-cartridge')
+            if data.get('cartridgeBack'):
+                cmd.append('--cartridge-back=' + str(data['cartridgeBack']))
+        if sound_path_gcs:
+            sound_path = os.path.join(work_dir, 'sound.wav')
+            bucket.blob(sound_path_gcs).download_to_filename(sound_path)
+            cmd.extend(['--sound', sound_path])
         if long_title:
             cmd.extend(['--long-title', long_title])
         if save_type != 'auto':
             cmd.extend(['--save-type', save_type])
 
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=90, cwd=work_dir)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=90, cwd=work_dir,
+                                env=dict(os.environ, VCOVEN_DATA_DIR=work_dir))
 
         build_ok = result.returncode == 0 and os.path.exists(output_path)
         build_error = None if build_ok else (result.stderr.strip() or result.stdout.strip() or 'Build failed')
@@ -220,7 +233,7 @@ def build_from_gcs():
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
         # Clean up uploaded files
-        for p in [rom_path_gcs, icon_path_gcs, banner_path_gcs]:
+        for p in filter(None, [rom_path_gcs, icon_path_gcs, banner_path_gcs, sound_path_gcs]):
             try:
                 bucket.blob(p).delete()
             except:
@@ -246,8 +259,8 @@ def build():
     title_id = request.form.get('titleId', '').strip()
     if not title:
         return jsonify({'error': 'Title required'}), 400
-    if not title_id or len(title_id) != 16:
-        return jsonify({'error': 'Title ID must be 16 hex digits'}), 400
+    if not re.fullmatch(r'0004000000[0-9a-fA-F]{4}00', title_id):
+        return jsonify({'error': 'Use a title ID like 0004000000F12300'}), 400
 
     long_title = request.form.get('longTitle', '').strip()
     publisher = request.form.get('publisher', 'Homebrew').strip()
@@ -286,6 +299,14 @@ def build():
             '-o', output_path,
         ]
 
+        if request.form.get('rotateCartridge') == 'true':
+            cmd.append('--rotate-cartridge')
+            if request.form.get('cartridgeBack'):
+                cmd.append('--cartridge-back=' + request.form['cartridgeBack'])
+        if 'sound' in request.files:
+            sound_path = os.path.join(work_dir, 'sound.wav')
+            request.files['sound'].save(sound_path)
+            cmd.extend(['--sound', sound_path])
         if long_title:
             cmd.extend(['--long-title', long_title])
         if save_type != 'auto':
@@ -298,6 +319,7 @@ def build():
             text=True,
             timeout=90,
             cwd=work_dir,
+            env=dict(os.environ, VCOVEN_DATA_DIR=work_dir),
         )
 
         build_ok = result.returncode == 0 and os.path.exists(output_path)

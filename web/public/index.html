@@ -35,6 +35,7 @@
   "author": { "@type": "Person", "name": "vedoot", "url": "https://github.com/vedoot" }
 }
 </script>
+<!-- hosted telemetry -->
 <script src="https://browser.sentry-cdn.com/8.53.0/bundle.min.js" crossorigin="anonymous"></script>
 <script>
   Sentry.init({
@@ -56,6 +57,7 @@
     } catch(e) {}
   }
 </script>
+<!-- end hosted telemetry -->
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -328,7 +330,36 @@ select { cursor: pointer; }
   justify-content: center;
 }
 
-.banner-preview img { width: 100%; height: 100%; object-fit: cover; }
+.banner-preview img { width: 100%; height: 100%; object-fit: contain; background: repeating-conic-gradient(#333 0 25%, #444 0 50%) 0/16px 16px; }
+.upload-zone input { width:100%; height:100%; z-index:1; }
+.upload-zone.small.has-file .upload-icon, .upload-zone.small.has-file .upload-label { display:none; }
+.art-thumb { display:none; margin:auto; height:68px; width:100%; object-fit:contain; }
+.has-file .art-thumb[src] { display:block; }
+#icon-thumb { width:68px; object-fit:cover; border-radius:10px; }
+#cartridge-colors { margin:12px 0 0; padding:10px 12px; min-width:0; border:1px solid var(--border); border-radius:10px; }
+#cartridge-colors legend { color:var(--text-2); font-size:12px; padding:0 5px; }
+#shell-swatches { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:8px 4px; justify-items:center; }
+#shell-swatches input { appearance:none; cursor:pointer; width:min(100%,27px); aspect-ratio:1; height:auto; padding:0; margin:0; border-radius:50%; border:1px solid #ffffff40; }
+#shell-swatches input:checked { outline:2px solid var(--accent); outline-offset:2px; }
+#shell-swatches input:focus-visible { outline:2px solid var(--text); outline-offset:2px; }
+#shell-caption { margin-top:11px; font-size:12px; color:var(--text); text-align:center; }
+.cartridge-option { display:flex; align-items:center; gap:6px; cursor:pointer; font-size:12px; color:var(--text-2); }
+.cartridge-option input { width:auto; margin:0; cursor:pointer; }
+.art-remove { background:none; color:var(--text-2); border:none; align-self:center; cursor:pointer; font-size:12px; }
+.art-remove:hover { text-decoration:underline; }
+#art-picker > div:first-child { display:flex; gap:8px; margin-bottom:8px; }
+#art-query { min-width:0; flex:1; }
+#art-games { margin-bottom:8px; }
+#art-preview > div { display:grid; grid-template-columns:1fr 1fr; gap:4px; }
+#art-preview img { grid-column:1/-1; }
+#art-preview button { font-size:11px; padding:6px 2px; }
+.media-btn, #art-preview button { border: 1px solid var(--border); padding: 9px; border-radius: 8px; color: var(--text); background: var(--surface); cursor: pointer; }
+.media-btn:hover, #art-preview button:hover { border-color: var(--accent); }
+#art-preview { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+#art-preview img { display:block; width:100%; height:76px; object-fit:contain; margin-bottom:6px; }
+#sound-controls > * { width:100%; margin-top:6px; }
+#art-games, #sound-list, #sound-input { width:100%; min-width:0; }
+#sound-status { display:block; }
 .banner-placeholder { font-size: 12px; color: var(--text-3); }
 
 /* Metadata preview */
@@ -440,6 +471,7 @@ select { cursor: pointer; }
       <p>vcoven builds installable <strong>.cia</strong> files that let you play GBA games on a hacked 3DS using the console's <strong>native GBA hardware</strong> — not emulated. Games run at full speed with the official Virtual Console boot animation and integrate into the 3DS home menu with your custom icon and banner.</p>
       <p><strong>You need:</strong> A GBA ROM (.gba), a square icon image (48×48), a banner image (256×128), and a unique Title ID.</p>
       <p><strong>Install:</strong> Transfer the .cia to your 3DS SD card and install with FBI.</p>
+      <p><strong>FBI error 0xC8A04555?</strong> FBI cannot browse GBA VC saves as regular 3DS saves. Save in-game, exit via HOME and reopen the game to check progress. Back up with <a style="color: inherit" href="https://github.com/FlagBrew/Checkpoint/releases/tag/v4.0.0" target="_blank" rel="noopener noreferrer">Checkpoint 4.0 or later</a> or <a style="color: inherit" href="https://3ds.hacks.guide/dumping-titles-and-game-cartridges.html#backup-gba-vc-saves" target="_blank" rel="noopener noreferrer">GodMode9</a> before reinstalling.</p>
       <p><strong>ROM size.</strong> Standard GBA ROMs up to <strong>32 MB</strong> (the original hardware cart limit) are supported — Pokemon Unbound and other large ROM hacks work. Some ROM hacks exceed 32 MB and are hit-or-miss on AGB_FIRM.</p>
       <p><strong>GBA Video carts</strong> (Pokemon Video, Disney Video, etc.) use a proprietary Majesco codec. Not every volume has been verified on 3DS AGB_FIRM — if yours crashes or shows a gray X, try mGBA via RetroArch as a fallback.</p>
     </div>
@@ -460,6 +492,19 @@ select { cursor: pointer; }
         <div id="rom-warning" style="display:none;background:#3b2a1e;color:#f0a055;border:1px solid #f0a05544;padding:8px 12px;border-radius:6px;margin-top:6px;font-size:13px;"></div>
       </div>
 
+      <div class="field">
+        <span class="field-hint" id="art-status" role="status">The first match fills both images automatically. You can also upload your own.</span>
+        <button type="button" class="media-btn" id="art-search" aria-controls="art-picker" aria-expanded="false">Search for icon and banner</button>
+        <div id="art-picker" hidden>
+          <div>
+            <input type="text" id="art-query" aria-label="Search for artwork by game name" placeholder="Game name">
+            <button class="media-btn" type="button" id="art-find">Search</button>
+          </div>
+          <select hidden aria-label="Libretro game" id="art-games"></select>
+          <div id="art-preview"></div>
+        </div>
+      </div>
+
       <div class="upload-row">
         <div class="field">
           <label class="field-label">Icon</label>
@@ -467,8 +512,10 @@ select { cursor: pointer; }
             <input type="file" accept="image/*" id="icon-input">
             <div class="upload-icon">🖼</div>
             <div class="upload-label">48×48 PNG</div>
+            <img class="art-thumb" id="icon-thumb" alt="Selected icon">
             <div class="upload-file" id="icon-file"></div>
           </div>
+          <button class="art-remove" type="button" id="icon-remove" hidden>Remove icon</button>
           <span class="field-hint">Shows on the 3DS home menu as the game's tile icon. Will be resized to 48×48.</span>
         </div>
         <div class="field">
@@ -477,8 +524,11 @@ select { cursor: pointer; }
             <input type="file" accept="image/*" id="banner-input">
             <div class="upload-icon">🏞</div>
             <div class="upload-label">256×128 PNG</div>
+            <img class="art-thumb" id="banner-thumb" alt="Selected banner">
             <div class="upload-file" id="banner-file"></div>
           </div>
+          <label class="cartridge-option"><input type="checkbox" id="banner-cartridge">Show as GBA cartridge</label>
+          <button class="art-remove" type="button" id="banner-remove" hidden>Remove banner</button>
           <span class="field-hint">Displays on the top screen when you hover over the game on the home menu. Letterboxed to 256×128.</span>
         </div>
       </div>
@@ -517,14 +567,33 @@ select { cursor: pointer; }
       </div>
 
       <div class="field">
+        <label class="field-label" for="sound-input">Optional banner sound · up to 3 seconds</label>
+        <button type="button" class="media-btn" id="sound-intro" disabled>Capture title music</button>
+        <span class="field-hint">Preview the title screen and move the slider to choose up to three seconds of music. Capture adjusts the volume for HOME Menu playback.</span>
+        <details><summary class="field-hint" style="cursor:pointer">Choose custom audio instead</summary>
+        <input type="file" id="sound-input" multiple accept="audio/*">
+        <span class="field-hint">Choose one track or several local tracks to match by game title.</span></details>
+        <div id="sound-controls" hidden>
+          <select id="sound-list" aria-label="Sound file"><option value="">Silence</option></select>
+          <button type="button" class="media-btn" id="sound-match" hidden>Match title</button>
+          <canvas id="sound-frame" width="240" height="160" style="max-width:240px" aria-label="Game screen at clip start" hidden></canvas>
+          <input type="range" aria-label="Clip start in seconds" id="sound-start" min="0" step="0.01" hidden>
+          <span class="field-hint" role="status" id="sound-status"></span>
+          <audio controls id="sound-preview" hidden></audio>
+        </div>
+      </div>
+      <div class="field">
         <label class="field-label">Save Type</label>
-        <select id="save-type">
+        <select id="save-type" onchange="updatePreview()">
           <option value="auto">Auto-detect</option>
-          <option value="flash1m">Flash 1M (Pokemon, etc.)</option>
-          <option value="flash512">Flash 512K</option>
-          <option value="eeprom8">EEPROM 8K</option>
-          <option value="eeprom64">EEPROM 64K</option>
-          <option value="sram">SRAM</option>
+          <option value="flash1m">Flash 1 Mbit (128 KiB) · Macronix + RTC</option>
+          <option value="flash1m-no-rtc">Flash 128 KiB · Macronix</option>
+          <option value="flash1m-sanyo-rtc">Flash 128 KiB · Sanyo + RTC</option>
+          <option value="flash1m-sanyo">Flash 128 KiB · Sanyo</option>
+          <option value="flash512">Flash 512 Kbit (64 KiB)</option>
+          <option value="eeprom4">EEPROM 4 Kbit (512 bytes)</option>
+          <option value="eeprom64">EEPROM 64 Kbit (8 KiB)</option>
+          <option value="sram">SRAM (32 KiB)</option>
           <option value="none">None (no saving)</option>
         </select>
         <span class="field-hint">Tells the 3DS how this game saves progress. Wrong save type = corrupted saves. Auto-detect works for most official ROMs. Use manual override for romhacks or patched ROMs where detection fails.</span>
@@ -567,6 +636,12 @@ select { cursor: pointer; }
       </div>
 
       <div class="preview-label" style="margin-top: 20px;">Banner Preview</div>
+      <fieldset id="cartridge-colors" hidden>
+        <legend>Cartridge color</legend>
+        <div id="shell-swatches"></div>
+        <div id="shell-caption" aria-live="polite"></div>
+        <div class="field-hint" style="text-align:center;margin-top:6px">The cartridge rotates on the 3DS HOME Menu.</div>
+      </fieldset>
       <div class="banner-preview" id="preview-banner">
         <div class="banner-placeholder">No banner uploaded</div>
       </div>
@@ -623,7 +698,7 @@ function setupUpload(inputId, zoneId, fileId, type, onLoad) {
     fileLabel.textContent = file.name
     if (onLoad) {
       const reader = new FileReader()
-      reader.onload = (ev) => onLoad(file, ev.target.result)
+      reader.onload = (ev) => { if (input.files[0] === file) { onLoad(file, ev.target.result); checkReady() } }
       if (type === 'image') reader.readAsDataURL(file)
       else reader.readAsArrayBuffer(file)
     }
@@ -650,21 +725,17 @@ setupUpload('rom-input', 'rom-zone', 'rom-file', 'binary', (file, data) => {
     warn.style.display = 'none'
   }
 
-  const name = file.name.replace(/\.gba$/i, '').replace(/[_-]/g, ' ')
-  if (!document.getElementById('title').value) {
-    document.getElementById('title').value = name
-    updatePreview()
-  }
+
 })
 
 setupUpload('icon-input', 'icon-zone', 'icon-file', 'image', (file, dataUrl) => {
   iconFile = file
+  document.getElementById('icon-thumb').src = dataUrl
   document.getElementById('preview-icon').innerHTML = `<img src="${dataUrl}" alt="icon">`
 })
 
 setupUpload('banner-input', 'banner-zone', 'banner-file', 'image', (file, dataUrl) => {
-  bannerFile = file
-  document.getElementById('preview-banner').innerHTML = `<img src="${dataUrl}" alt="banner">`
+  bannerMedia.setBanner(file, dataUrl)
 })
 
 function updatePreview() {
@@ -687,14 +758,17 @@ function updatePreview() {
 function checkReady() {
   const title = document.getElementById('title').value.trim()
   const tid = document.getElementById('title-id').value.trim()
-  const ready = romFile && iconFile && bannerFile && title && tid.length === 16
+  const validId = /^0004000000[0-9a-f]{4}00$/i.test(tid)
+  const validCode = /^[a-z0-9-]{0,15}[a-z0-9]$/i.test(document.getElementById('product-code').value.trim())
+  const ready = romFile && iconFile && bannerFile && title && validId && validCode
   document.getElementById('build-btn').disabled = !ready
   document.getElementById('qr-btn').disabled = !ready
 
   if (!romFile) document.getElementById('build-status').textContent = 'Upload a ROM to get started.'
   else if (!iconFile || !bannerFile) document.getElementById('build-status').textContent = 'Upload icon and banner images.'
   else if (!title) document.getElementById('build-status').textContent = 'Enter a title.'
-  else if (tid.length !== 16) document.getElementById('build-status').textContent = 'Title ID must be 16 hex digits.'
+  else if (!validId) document.getElementById('build-status').textContent = 'Use a title ID like 0004000000F12300.'
+  else if (!validCode) document.getElementById('build-status').textContent = 'Use a product code like CTR-N-HMBW.'
   else document.getElementById('build-status').textContent = 'Ready to build.'
 }
 
@@ -737,7 +811,7 @@ function generateQR(url) {
 // Try to load QR library
 const qrScript = document.createElement('script')
 qrScript.src = 'https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js'
-document.head.appendChild(qrScript)
+if (!document.querySelector('meta[name="vcoven-local"]')) document.head.appendChild(qrScript)
 
 const API_URL = window.location.hostname === 'localhost'
   ? 'http://localhost:8080'
@@ -859,6 +933,7 @@ function logBuild(fields) {
 }
 
 async function doBuild(wantQr) {
+  if (bannerMedia.local) return bannerMedia.buildLocal()
   const btn = document.getElementById(wantQr ? 'qr-btn' : 'build-btn')
   const status = document.getElementById('build-status')
   btn.disabled = true
@@ -866,10 +941,12 @@ async function doBuild(wantQr) {
 
   const romInput = document.getElementById('rom-input')
   const iconInput = document.getElementById('icon-input')
-  const bannerInput = document.getElementById('banner-input')
+  const selectedBanner = bannerFile
+  const rotateCartridge = bannerMedia.rotates()
+  const cartridgeBack = rotateCartridge ? bannerMedia.shellColor() : undefined
 
-  if (!romInput.files[0] || !iconInput.files[0] || !bannerInput.files[0]) {
-    status.textContent = 'Please upload real files (samples are for preview only).'
+  if (!romInput.files[0] || !iconInput.files[0] || !bannerFile) {
+    status.textContent = 'Select a ROM, icon and banner.'
     status.className = 'build-status error'
     btn.disabled = false
     return
@@ -879,9 +956,11 @@ async function doBuild(wantQr) {
     track('build_started', { qr: wantQr, romSize: romInput.files[0].size })
 
     // Upload files to GCS first (bypasses 32MB Cloud Run limit)
+    const sound = bannerMedia.getClip()
     const romPath = await uploadFile(romInput.files[0], 'ROM')
     const iconPath = await uploadFile(iconInput.files[0], 'icon')
-    const bannerPath = await uploadFile(bannerInput.files[0], 'banner')
+    const bannerPath = await uploadFile(selectedBanner, 'banner')
+    const soundPath = sound ? await uploadFile(sound, 'sound') : undefined
 
     status.textContent = 'Building CIA — this can take up to a minute...'
 
@@ -893,6 +972,9 @@ async function doBuild(wantQr) {
         romPath,
         iconPath,
         bannerPath,
+        soundPath,
+        rotateCartridge,
+        cartridgeBack,
         title: document.getElementById('title').value,
         longTitle: document.getElementById('long-title').value,
         publisher: document.getElementById('publisher').value,
@@ -1114,5 +1196,6 @@ async function submitFeedback() {
   btn.disabled = false
 }
 </script>
+<script src="media.js"></script>
 </body>
 </html>

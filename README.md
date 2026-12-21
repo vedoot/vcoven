@@ -113,7 +113,7 @@ flowchart TD
     T[Bundled template:<br/>NCCH header,<br/>exheader,<br/>icon.icn SMDH,<br/>romfs IVFC] --> D
     USER[User flags:<br/>title, publisher,<br/>title ID, colors] --> D
     C --> D[Patch in Python:<br/>• NCCH header partition+program ID<br/>• NCCH header product code<br/>• NCCH header NoCrypto flag<br/>• Exheader JumpId + ProgramId<br/>• SMDH titles all 16 langs<br/>• SMDH icon 24×24 and 48×48 swizzled RGB565]
-    D --> E[Generate banner:<br/>letterbox user image to 256×128,<br/>silent WAV, run bannertool]
+    D --> E[Generate banner:<br/>letterbox user image to 256×128,<br/>optional WAV, run bannertool]
     E --> F[Pack ExeFS in Python:<br/>file table + Morton-order layout]
     F --> G[3dstool ctf cxi --not-encrypt<br/>assemble CXI from header/exheader/exefs/romfs]
     G --> H[Recompute NCCH hashes<br/>SHA256 of exheader, exefs, romfs<br/>+ restore NoCrypto flag]
@@ -169,7 +169,7 @@ vcoven build my-game.gba \
 
 Required flags:
 - `--title` — short display name (shown under the home menu icon)
-- `--title-id` — 16 hex digits. Pick something in an unused range (e.g. `0004000000F00X00`) so you don't collide with installed titles.
+- `--title-id` — Use `0004000000XXXX00` with four hexadecimal digits in place of XXXX. Choose an unused ID for each game, for example `0004000000F00100`. Quote the ID in TOML to keep the leading zeros.
 - `--icon` — path to a square-ish image (PNG/JPG). Auto-cropped and resized to 24×24 and 48×48.
 - `--banner` — path to a banner image (any aspect). Letterboxed onto a 256×128 canvas for the top-screen banner.
 
@@ -177,7 +177,7 @@ Optional:
 - `--long-title` — full description (defaults to `--title`)
 - `--publisher` — publisher string (defaults to "Homebrew")
 - `--product-code` — internal code, max 16 chars (defaults to "CTR-N-HMBW")
-- `--save-type` — `auto` (default), `flash1m`, `flash512`, `eeprom8`, `eeprom64`, `sram`, `none`
+- `--save-type` — `auto` (default), `flash1m` (128 KiB Macronix + RTC), `flash1m-no-rtc`, `flash1m-sanyo-rtc`, `flash1m-sanyo`, `flash512`, `eeprom4` (512 bytes, legacy alias `eeprom8`), `eeprom64` (8 KiB), `sram`, `none`
 
 ### Build many at once
 
@@ -234,6 +234,10 @@ NCCH headers have **two title-ID-like fields**:
 The home menu uses **partition ID** for title lookup. If you patch only `programId`, the home menu finds the title but trips over the mismatch and crashes when displaying or launching it.
 
 **Fix:** Patch both 0x108 and 0x118 with the new title ID. We discovered this from a Luma3DS crash dump that showed the `menu` (home menu) process was the one crashing.
+
+### HOME Menu ErrDisp 0xC8804478
+
+If HOME Menu reports [this error](https://github.com/vedoot/vcoven/issues/2), inspect the CIA with `ctrtool game.cia`. Compare its TitleId, Program id and Jump id. The process ID on the error screen belongs to HOME Menu. The [project changelog](CHANGELOG.md) documents launch failures with incompatible title IDs. The web, CLI and batch inputs now enforce the same format. If an older build used an incompatible ID, back up existing saves and rebuild with an unused ID. A new ID has separate save data. If the error persists, report the CIA title ID and the build version.
 
 ### Bug 4: JumpId in exheader still pointing to donor
 
@@ -294,7 +298,46 @@ Layout in `code.bin`:
 +----------------------------------+ EOF
 ```
 
-vcoven keeps the template's config block (LUT, sleep mask, save performance settings) and only updates `rom_size` and `save_type` for the new ROM. The save type is auto-detected by scanning the ROM for save signature strings (`EEPROM_V`, `FLASH1M_V`, `FLASH512_V`, `SRAM_V`).
+### GBA boot header
+
+When the standard boot logo and fixed byte are present, VCoven recalculates an incorrect header complement at 0xBD in the packaged copy only. The input file stays unchanged. A valid header does not guarantee that a patch was applied to the intended base ROM.
+
+### Save detection and allocation
+
+VCoven writes the ROM size, save chip and chip timings into the AGB_FIRM configuration. EEPROM ROMs larger than 16 MiB use IDs 1 and 3. The original US and European releases of The Legacy of Goku are identified by serial and SHA-1 before scanning for library signatures. The library version is only a hint for EEPROM capacity. Check the game's documentation if auto detection selects the wrong size. Missing or conflicting signatures require an explicit choice. Use `--save-type none` only for games without saves.
+
+The SD save allocation is a separate field at exheader offset `0x1C0`. Flash 1 Mbit (128 KiB) needs two 128 KiB slots with 512-byte headers, or `0x40400` bytes. Other supported chips use the `0x30000` minimum. See [3dbrew](https://www.3dbrew.org/wiki/3DS_Virtual_Console), [the container calculation and timing tables](https://github.com/lxwiq/gba-to-3ds-cia/blob/main/crates/core/src/vc.rs), and [open_agb_firm detection](https://github.com/profi200/open_agb_firm/blob/master/source/arm11/save_type.c).
+
+### FBI shows 0xC8A04555 when browsing save data
+
+[Issue #9](https://github.com/vedoot/vcoven/issues/9) describes two symptoms. Check them separately.
+
+- **FBI cannot browse the save.** [FBI's Browse Save Data action](https://github.com/Steveice10/FBI/blob/master/source/fbi/action/browsetitlesavedata.c) requests a regular 3DS user save archive. [GBA Virtual Console uses its own save format](https://www.3dbrew.org/wiki/3DS_Virtual_Console#NAND_Savegame_on_SD). This error alone does not show that progress was lost. Switching between QR and SD installation will not change the format.
+- **The game loses progress.** Save in-game, exit normally via HOME, then reopen the same title and load the save. Repeat after powering off and restarting. If progress survives, keep the installation. If it disappears, check the selected save chip and the CIA allocation above.
+
+To back up a save, use [Checkpoint 4.0 or later](https://github.com/FlagBrew/Checkpoint/releases/tag/v4.0.0) or [GodMode9's GBA VC backup procedure](https://3ds.hacks.guide/dumping-titles-and-game-cartridges.html#backup-gba-vc-saves). With GodMode9, launch and exit the target game last, then select `[S:] SYSNAND VIRTUAL` → `agbsave.bin` → `AGBSAVE options...` → `Dump GBA VC save`. Confirm the backup in `/gm9/out` before changing the installation.
+
+For a previously installed build, back up the save first. Test the rebuilt CIA under a fresh, unused title ID so the console creates a new container. The new ID has separate save data. VCoven does not migrate existing saves. Save in-game, exit normally through HOME, reopen and verify progress, then repeat after a reboot.
+
+### Run the local web builder
+
+With the CLI tools and Pillow installed, run `python3 -m pip install "Flask>=3.1,<4"` and then `python3 web/local.py` from the repository root. Open [localhost:8765](http://localhost:8765/) and check for the local mode notice. The browser downloads the CIA directly from a loopback server. The build uses temporary files and skips cloud storage, analytics and QR installation.
+
+### Banner art and sound
+
+Selecting a ROM or entering a title automatically fills the icon and banner from the first matching [Libretro GBA entry](https://github.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance). The browser searches the catalog locally and requests the matching artwork from GitHub. The cover is preferred for the icon and the logo for the banner, with title screens and screenshots as fallbacks. Check the edition shown below the title. Use **Search for icon and banner** to choose other artwork without changing the display title, or click either image to upload your own. Manual choices take priority over automatic results. A transparent PNG keeps its alpha channel. The checkerboard is only in the preview.
+
+Check **Show as GBA cartridge** under Banner to fill the cartridge label with the selected artwork. Edges are cropped to preserve the aspect ratio, favoring the upper part of title screens. The area outside the cartridge stays transparent. Pick a solid shell color above the preview. Graphite keeps the original shell. Other finishes approximate [documented cartridge colors](https://www.gameverifying.com/wiki/depository/gba) and the [purple Joy Carry](https://shonumi.github.io/dandocs.html). The preview updates without recoloring the label. Uncheck the cartridge option to restore the original artwork.
+
+Selecting **Show as GBA cartridge** automatically embeds a rotating 3D model with a photographed back. Transparent parts of the artwork reveal white label paper. The area outside the cartridge stays transparent. HOME Menu controls rotation. The model has no competing animation track. The browser shows the front only. For a precomposed 256 × 128 cartridge image, use `--rotate-cartridge` or the TOML field `rotate_cartridge = true`. Leave this off for flat images. The blank template was generated with [pycgfx](https://github.com/skyfloogle/pycgfx) using `scripts/build_cartridge.py`. No model converter is required at build time.
+
+For optional game audio, run `python3 web/install_intro.py` once before serving the page. It downloads and verifies the [mGBA WebAssembly runtime](https://github.com/wasm-gaming/mGBA-wasm) (MPL-2.0). Select a ROM and click **Capture title music**. The browser emulates 24 seconds, presses Start once automatically at six seconds, and suggests a clip near the expected title screen. Timing varies by game. Check the screen preview and adjust the three-second clip with the slider. Choose **Silence** to discard the clip. Capture runs only on request, before the build. Browser clips use 32 kHz stereo PCM with linked volume adjustment, peak limiting and short fades at the edges. The CLI preserves the input WAV level.
+
+Alternatively, choose one audio file or select several and use **Match title**. The browser previews and sends only a stereo WAV clip of up to three seconds. The [HOME Menu banner format](https://3dbrew.org/wiki/CBMD#BCWAV) requires two channels and a maximum of three seconds. Mono sources are duplicated into both channels. To use your own WAV library in the CLI, pass `--sound-dir ./sounds`. The file stem must uniquely match the title after normalization. For example, `Pokemon-Emerald.wav` matches `Pokémon Emerald`. Use `--sound-start 1.5` to begin at 1.5 seconds, or `sound_start` in a batch entry.
+
+Optional build flags include `--sound FILE.wav` (16-bit mono/stereo PCM, 8–48 kHz, up to three seconds are copied) and `--sleep-mask 0x304` (L+R+Select for games that already support that sleep combination). Batch entries accept `sound` and `sleep_mask`.
+
+Run `python3 -m unittest discover -s tests -v` with Pillow installed. The CIA integration test requires the native tools and uses synthetic input.
 
 ---
 
@@ -364,8 +407,8 @@ You bring your own ROMs. vcoven does not distribute or facilitate the download o
 - [ ] **PyPI distribution** (`pip install vcoven`) — universal install command across all platforms
 
 **Later:**
-- [ ] **Animated banners** — currently the banner is a static PNG wrapped in CGFX. Real Nintendo banners have rotation/animation keyframes baked into the CGFX. Doable via surgical CGFX texture swap.
-- [ ] **Custom audio** in the banner (currently silent WAV)
+- [x] **Rotating cartridge banners** — HOME Menu rotates the 3D cartridge. Regular image banners stay flat.
+- [x] **Custom banner audio** with an optional PCM WAV
 - [ ] **Region/language-specific titles** (currently all 16 SMDH slots get the same English text)
 - [ ] **Save data import** from emulator `.sav` files
 - [ ] **RSF-based scratch build** — eliminate the donor template entirely by constructing the NCCH from scratch with `makerom`'s RSF format
