@@ -334,6 +334,7 @@ select { cursor: pointer; }
       <p>vcoven builds installable <strong>.cia</strong> files that let you play GBA games on a hacked 3DS using the console's <strong>native GBA hardware</strong> — not emulated. Games run at full speed with the official Virtual Console boot animation and integrate into the 3DS home menu with your custom icon and banner.</p>
       <p><strong>You need:</strong> A GBA ROM (.gba), a square icon image (48×48), a banner image (256×128), and a unique Title ID.</p>
       <p><strong>Install:</strong> Transfer the .cia to your 3DS SD card and install with FBI.</p>
+      <p><strong>FBI error 0xC8A04555?</strong> FBI cannot browse GBA VC saves as regular 3DS saves. Save in-game, exit via HOME and reopen the game to check progress. Back up with <a style="color: inherit" href="https://github.com/FlagBrew/Checkpoint/releases/tag/v4.0.0" target="_blank" rel="noopener noreferrer">Checkpoint 4.0 or later</a> or <a style="color: inherit" href="https://3ds.hacks.guide/dumping-titles-and-game-cartridges.html#backup-gba-vc-saves" target="_blank" rel="noopener noreferrer">GodMode9</a> before reinstalling.</p>
     </div>
   </details>
 
@@ -403,14 +404,21 @@ select { cursor: pointer; }
       </div>
 
       <div class="field">
+        <label class="field-label" for="sound-input">Optional banner sound · 16-bit PCM WAV, up to 3 seconds</label>
+        <input type="file" id="sound-input" accept=".wav">
+      </div>
+      <div class="field">
         <label class="field-label">Save Type</label>
-        <select id="save-type">
+        <select id="save-type" onchange="updatePreview()">
           <option value="auto">Auto-detect</option>
-          <option value="flash1m">Flash 1M</option>
-          <option value="flash512">Flash 512K</option>
-          <option value="eeprom8">EEPROM 8K</option>
-          <option value="eeprom64">EEPROM 64K</option>
-          <option value="sram">SRAM</option>
+          <option value="flash1m">Flash 1 Mbit (128 KiB) · Macronix + RTC</option>
+          <option value="flash1m-no-rtc">Flash 128 KiB · Macronix</option>
+          <option value="flash1m-sanyo-rtc">Flash 128 KiB · Sanyo + RTC</option>
+          <option value="flash1m-sanyo">Flash 128 KiB · Sanyo</option>
+          <option value="flash512">Flash 512 Kbit (64 KiB)</option>
+          <option value="eeprom4">EEPROM 4 Kbit (512 bytes)</option>
+          <option value="eeprom64">EEPROM 64 Kbit (8 KiB)</option>
+          <option value="sram">SRAM (32 KiB)</option>
           <option value="none">None</option>
         </select>
         <span class="field-hint">How the game saves progress. Auto-detect reads the ROM for save signatures. Override if you have a patched ROM or romhack where detection fails.</span>
@@ -540,14 +548,17 @@ function updatePreview() {
 function checkReady() {
   const title = document.getElementById('title').value.trim()
   const tid = document.getElementById('title-id').value.trim()
-  const ready = romFile && iconFile && bannerFile && title && tid.length === 16
+  const validId = /^0004000000[0-9a-f]{4}00$/i.test(tid)
+  const validCode = /^[a-z0-9-]{0,15}[a-z0-9]$/i.test(document.getElementById('product-code').value.trim())
+  const ready = romFile && iconFile && bannerFile && title && validId && validCode
   document.getElementById('build-btn').disabled = !ready
   document.getElementById('qr-btn').disabled = !ready
 
   if (!romFile) document.getElementById('build-status').textContent = 'Upload a ROM to get started.'
   else if (!iconFile || !bannerFile) document.getElementById('build-status').textContent = 'Upload icon and banner images.'
   else if (!title) document.getElementById('build-status').textContent = 'Enter a title.'
-  else if (tid.length !== 16) document.getElementById('build-status').textContent = 'Title ID must be 16 hex digits.'
+  else if (!validId) document.getElementById('build-status').textContent = 'Use a title ID like 0004000000F12300.'
+  else if (!validCode) document.getElementById('build-status').textContent = 'Use a product code like CTR-N-HMBW.'
   else document.getElementById('build-status').textContent = 'Ready to build.'
 }
 
@@ -630,9 +641,12 @@ async function doBuild(wantQr) {
 
   try {
     // Upload files to GCS first (bypasses 32MB Cloud Run limit)
+    const sound = document.getElementById('sound-input').files[0]
+    if (sound && sound.size > 1024 * 1024) throw new Error('Choose a WAV smaller than 1 MiB.')
     const romPath = await uploadFile(romInput.files[0], 'ROM')
     const iconPath = await uploadFile(iconInput.files[0], 'icon')
     const bannerPath = await uploadFile(bannerInput.files[0], 'banner')
+    const soundPath = sound ? await uploadFile(sound, 'sound') : undefined
 
     status.textContent = 'Building CIA...'
 
@@ -644,6 +658,7 @@ async function doBuild(wantQr) {
         romPath,
         iconPath,
         bannerPath,
+        soundPath,
         title: document.getElementById('title').value,
         longTitle: document.getElementById('long-title').value,
         publisher: document.getElementById('publisher').value,
@@ -760,8 +775,8 @@ renderRecentBuilds()
 
 function regenTitleId() {
   // Format: 00040000 00XXXX00 where XXXX is random hex
-  const rand = Math.floor(Math.random() * 0xFFFF).toString(16).toUpperCase().padStart(4, '0')
-  const tid = `00040000${rand}${rand}`
+  const rand = (0xF000 | Math.floor(Math.random() * 0x1000)).toString(16).toUpperCase().padStart(4, '0')
+  const tid = `0004000000${rand}00`
   document.getElementById('title-id').value = tid
   updatePreview()
 }

@@ -37,3 +37,6 @@ used-images/
 
 # template/ IS committed — it's the bundled permission template that makes
 # vcoven self-contained. See LICENSE for legal notes.
+
+# Local Python environment
+.venv/

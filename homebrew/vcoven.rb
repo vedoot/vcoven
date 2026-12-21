@@ -58,12 +58,12 @@ class Vcoven < Formula
     on_macos do
       on_arm do
         url "https://github.com/vedoot/vcoven/releases/download/v0.1.0/bannertool-macos-arm64.tar.gz"
-        sha256 "2ad0d6393d0bc900e3447fe423d1b763ca76ea90fdc3e8619c518d75252e3169"
+        sha256 "c574fc49dddbb32d2c6f03b9ce822f174d9e6818465bfdfa4231e1dd039e4f36"
       end
     end
     on_linux do
       url "https://github.com/vedoot/vcoven/releases/download/v0.1.0/bannertool-linux-x86_64.tar.gz"
-      sha256 "fe6e25eb6ad1b7bb067e16d296ba1a7055712eb3a8fe39d72bfb64a1d1fa2ac9"
+      sha256 "3f54b04b08329aedba40de94c709d4eed1f51725dad2ca135efb64788946c9f9"
     end
   end
 

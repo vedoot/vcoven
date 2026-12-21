@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import logging
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -81,33 +82,62 @@ def run_cmd(cmd: list[str], label: str) -> None:
 
 # Save type IDs from the AGB_FIRM footer spec.
 SAVE_NONE      = 0xFF
-SAVE_EEPROM_8  = 0x00
+SAVE_EEPROM_4  = 0x00
 SAVE_EEPROM_64 = 0x02
 SAVE_FLASH_512 = 0x04
 SAVE_FLASH_1M  = 0x0A
+SAVE_FLASH_1M_NO_RTC = 0x0B
+SAVE_FLASH_1M_SANYO_RTC = 0x0C
+SAVE_FLASH_1M_SANYO = 0x0D
 SAVE_SRAM_256  = 0x0E
 
 SAVE_NAMES = {
-    SAVE_EEPROM_8:  "EEPROM 8K",
+    SAVE_EEPROM_4:  "EEPROM 4 Kbit (512 bytes)",
     SAVE_EEPROM_64: "EEPROM 64K",
     SAVE_FLASH_512: "FLASH 512K",
-    SAVE_FLASH_1M:  "FLASH 1M",
+    SAVE_FLASH_1M: "Flash 128 KiB Macronix + RTC",
+    SAVE_FLASH_1M_NO_RTC: "Flash 128 KiB Macronix",
+    SAVE_FLASH_1M_SANYO_RTC: "Flash 128 KiB Sanyo + RTC",
+    SAVE_FLASH_1M_SANYO: "Flash 128 KiB Sanyo",
+    1: "EEPROM 4 Kbit (512 bytes) (ROM >16 MiB)",
+    3: "EEPROM 64K (ROM >16 MiB)",
     SAVE_SRAM_256:  "SRAM 256K",
     SAVE_NONE:      "none",
 }
 
+# Exact cartridge identities from MAME hash/gba.xml and open_agb_firm gba_db.bin.
+# A hack can keep its base game's serial but change the save hardware.
+CARTRIDGE_SAVES = {
+    b"ALGE": ("a3c8c76742f11fc6a3f6e3fcca20992458cac0b5", SAVE_EEPROM_4),  # Legacy of Goku USA
+    b"ALGP": ("c2691355247b03083578071d4d4a017f5599be20", SAVE_EEPROM_4),  # Europe
+}
+
 def detect_save_type(rom_bytes: bytes) -> int:
-    """Scan a GBA ROM for save signature strings to identify the save type.
-    Order matters: more specific signatures must be checked first."""
-    if b"FLASH1M_V" in rom_bytes:
-        return SAVE_FLASH_1M
-    if b"FLASH512_V" in rom_bytes or b"FLASH_V" in rom_bytes:
-        return SAVE_FLASH_512
-    if b"EEPROM_V" in rom_bytes:
-        return SAVE_EEPROM_64
-    if b"SRAM_V" in rom_bytes or b"SRAM_F_V" in rom_bytes:
-        return SAVE_SRAM_256
-    return SAVE_NONE
+    """A patched ROM can retain signatures for multiple save libraries."""
+    cartridge = CARTRIDGE_SAVES.get(rom_bytes[0xAC:0xB0])
+    if cartridge and hashlib.sha1(rom_bytes, usedforsecurity=False).hexdigest() == cartridge[0]:
+        return cartridge[1]
+    matches = []
+    for chip, tags in (
+        (SAVE_FLASH_1M, (b"FLASH1M_V",)),
+        (SAVE_FLASH_512, (b"FLASH512_V", b"FLASH_V")),
+        (SAVE_EEPROM_64, (b"EEPROM_V",)),
+        (SAVE_SRAM_256, (b"SRAM_V", b"SRAM_F_V")),
+    ):
+        if any(tag in rom_bytes for tag in tags):
+            matches.append(chip)
+    if not matches:
+        raise VcovenError("No save signature. Select a save type or explicitly choose none (--save-type none).")
+    if len(matches) > 1:
+        names = ", ".join(SAVE_NAMES[m] for m in matches)
+        raise VcovenError(f"Conflicting save signatures ({names}). Select a save type manually.")
+    if matches[0] == SAVE_EEPROM_64:
+        # Library version is a heuristic, as in open_agb_firm/source/arm11/save_type.c.
+        if any(tag in rom_bytes for tag in (b"EEPROM_V111", b"EEPROM_V120", b"EEPROM_V122",
+                                            b"EEPROM_V125", b"EEPROM_V126")):
+            return SAVE_EEPROM_4
+        log.warning("EEPROM capacity unknown. Assuming 64 Kbit. Use --save-type eeprom4 for 4 Kbit.")
+    return matches[0]
 
 def build_code_bin(rom_bytes: bytes, donor_config_block: bytes,
                    save_override: Optional[int] = None) -> tuple[bytes, int]:
@@ -117,9 +147,19 @@ def build_code_bin(rom_bytes: bytes, donor_config_block: bytes,
     rom_size = len(rom_bytes)
     save_type = save_override if save_override is not None else detect_save_type(rom_bytes)
 
+    if rom_size > 16 * 1024 * 1024 and save_type in (SAVE_EEPROM_4, SAVE_EEPROM_64):
+        save_type += 1
+    if len(donor_config_block) != 0x324:
+        raise VcovenError("Invalid AGB config block length")
     cfg = bytearray(donor_config_block)
     struct.pack_into("<I", cfg, 0x004, rom_size)
     struct.pack_into("<I", cfg, 0x008, save_type)
+
+    # Select chip timings independently of the donor (see vc.rs linked below).
+    if save_type in (0, 1) or 4 <= save_type <= 9:
+        struct.pack_into("<4I", cfg, 0x10, 0x27C886, 0x8CE35, 0x184, 0x31170)
+    elif save_type in (2, 3) or 10 <= save_type <= 13:
+        struct.pack_into("<4I", cfg, 0x10, 0x17D43E, 0x26206, 0x86, 0x2DD13)
 
     # Layout matches the donor:
     #   [rom][config 0x324][12 byte pad][2x16 byte section descriptors][16 byte .CAA header]
@@ -152,7 +192,16 @@ def patch_ncch_header(hdr: bytes, title_id: int, product_code: str) -> bytes:
     out[0x18f] |= 0x04                                       # NoCrypto bit
     return bytes(out)
 
-def patch_exheader(exh: bytes, title_id: int, product_code: str) -> bytes:
+def save_container_size(save_type: int) -> int:
+    """AGBSAVE on SD holds two slots, each with a 0x200-byte header.
+    See https://github.com/lxwiq/gba-to-3ds-cia/blob/main/crates/core/src/vc.rs
+    """
+    # Only 1 Mbit Flash exceeds the minimum allocation.
+    if 0x0A <= save_type <= 0x0D:
+        return 2 * (0x200 + 128 * 1024)
+    return 0x30000
+
+def patch_exheader(exh: bytes, title_id: int, product_code: str, save_type: int) -> bytes:
     """Patch exheader title-ID-bearing fields and the application title.
 
     The application title at offset 0x000 is an 8-byte ASCII identifier the
@@ -173,6 +222,8 @@ def patch_exheader(exh: bytes, title_id: int, product_code: str) -> bytes:
             break
     tag_bytes = tag.encode("ascii")[:8].ljust(8, b"\x00")
     out[0x000:0x008] = tag_bytes
+    # makerom also copies this SCI field into the CIA title metadata.
+    struct.pack_into("<Q", out, 0x1c0, save_container_size(save_type))
     struct.pack_into("<Q", out, 0x1c8, title_id)             # SCI JumpId
     struct.pack_into("<Q", out, 0x200, title_id)             # ACI ProgramId
     return bytes(out)
@@ -256,7 +307,11 @@ def patch_smdh_titles(icon: bytes, short: str, long_: str, publisher: str) -> by
 
     def encode(text: str, field_size: int) -> bytes:
         max_chars = (field_size // 2) - 1
-        return text[:max_chars].encode("utf-16-le").ljust(field_size, b"\x00")
+        raw = text.encode("utf-16-le")[:max_chars * 2]
+        # Avoid splitting a surrogate pair at the field boundary.
+        if raw and 0xD8 <= raw[-1] <= 0xDB:
+            raw = raw[:-2]
+        return raw.ljust(field_size, b"\x00")
 
     short_b = encode(short, 0x80)
     long_b  = encode(long_, 0x100)
@@ -316,11 +371,11 @@ def load_square_icon(path: Path, side: int):
     return img.resize((side, side), Image.LANCZOS)
 
 def load_banner_image(path: Path, width: int = 256, height: int = 128):
-    """Load an image and fit it to 256×128, letterboxing on a black background."""
+    """Load an image and fit it to 256×128, preserving alpha."""
     from PIL import Image
-    img = Image.open(path).convert("RGB")
+    img = Image.open(path).convert("RGBA")
     img.thumbnail((width, height), Image.LANCZOS)
-    canvas = Image.new("RGB", (width, height), (0, 0, 0))
+    canvas = Image.new("RGBA", (width, height))
     x = (width - img.width) // 2
     y = (height - img.height) // 2
     canvas.paste(img, (x, y))
@@ -458,6 +513,23 @@ class BuildSpec:
     icon_image:    Path  # Square image; auto-cropped + resized to 24×24 / 48×48
     banner_image:  Path  # Any aspect; letterboxed to 256×128
     save_override: Optional[int] = None
+    sound: Optional[Path] = None
+    sleep_mask: Optional[int] = None
+
+def prepare_gba_header(rom: bytes) -> bytes:
+    """Fix the boot complement on standard GBA headers without editing the input file."""
+    if len(rom) < 0xC0 or rom[0xB2] != 0x96:
+        raise VcovenError("Invalid GBA header. Supply an unpacked .gba file.")
+    expected = (-sum(rom[0xA0:0xBD]) - 0x19) & 0xFF
+    if rom[0xBD] == expected:
+        return rom
+    # Avoid masking unrelated damage when the boot logo is also nonstandard.
+    if hashlib.sha256(rom[4:0xA0]).hexdigest() != (
+        "08a0153cfd6b0ea54b938f7d209933fa849da0d56f5a34c481060c9ff2fad818"
+    ):
+        raise VcovenError("Invalid GBA checksum and nonstandard logo. Check the ROM patch and base version.")
+    log.warning("Correcting GBA header at 0xBD in CIA only: 0x%02X -> 0x%02X", rom[0xBD], expected)
+    return rom[:0xBD] + bytes([expected]) + rom[0xBE:]
 
 def build_inject(spec: BuildSpec, template: Template) -> None:
     log.info("Building %s", spec.output_path.name)
@@ -470,7 +542,15 @@ def build_inject(spec: BuildSpec, template: Template) -> None:
     rom_bytes = spec.rom_path.read_bytes()
     log.info("  ROM size:     %d bytes (%d MB)", len(rom_bytes), len(rom_bytes) // 1024 // 1024)
 
-    code, save_type = build_code_bin(rom_bytes, template.config_block, spec.save_override)
+    rom_bytes = prepare_gba_header(rom_bytes)
+    if not re.fullmatch(r"[A-Za-z0-9-]{1,16}", spec.product_code) or spec.product_code.endswith("-"):
+        raise VcovenError("Invalid product code. Use a code such as CTR-N-HMBW.")
+    config = bytearray(template.config_block)
+    if spec.sleep_mask is not None:
+        if not 0 <= spec.sleep_mask <= 0x3FF:
+            raise VcovenError("Sleep mask must be a 10-bit GBA button mask")
+        struct.pack_into("<H", config, 0x0E, spec.sleep_mask)
+    code, save_type = build_code_bin(rom_bytes, config, spec.save_override)
     log.info("  Save type:    0x%02x (%s)", save_type, SAVE_NAMES.get(save_type, "unknown"))
 
     # Stage everything in a fresh work dir
@@ -484,7 +564,7 @@ def build_inject(spec: BuildSpec, template: Template) -> None:
         patch_ncch_header(template.ncch_header, spec.title_id, spec.product_code)
     )
     (work / "exheader.bin").write_bytes(
-        patch_exheader(template.exheader, spec.title_id, spec.product_code)
+        patch_exheader(template.exheader, spec.title_id, spec.product_code, save_type)
     )
 
     # Patch SMDH icon: titles + image data
@@ -506,7 +586,18 @@ def build_inject(spec: BuildSpec, template: Template) -> None:
     banner_wav = work / "banner.wav"
     banner_bnr = work / "banner.bnr"
     load_banner_image(spec.banner_image).save(banner_png)
-    make_silent_wav(banner_wav)
+    if spec.sound:
+        try:
+            with wave.open(str(spec.sound), "rb") as audio:
+                if (audio.getsampwidth() != 2 or audio.getnchannels() not in (1, 2)
+                        or not 8000 <= audio.getframerate() <= 48000
+                        or not 0 < audio.getnframes() <= 3 * audio.getframerate()):
+                    raise VcovenError("Use a 16-bit mono/stereo PCM WAV, 8–48 kHz, up to 3 seconds.")
+        except (wave.Error, OSError, EOFError) as exc:
+            raise VcovenError(f"Invalid WAV file: {exc}") from exc
+        shutil.copyfile(spec.sound, banner_wav)
+    else:
+        make_silent_wav(banner_wav)
     bannertool = (
         find_tool("bannertool_bin")
         if (TOOLS_DIR / "bannertool_bin").exists()
@@ -554,26 +645,31 @@ def build_inject(spec: BuildSpec, template: Template) -> None:
 # ─── CLI ──────────────────────────────────────────────────────────────────────
 
 def parse_title_id(s: str) -> int:
-    """Parse a title ID — 16 hex chars, optionally with leading 0x."""
+    """Apply the same GBA VC title ID constraints as the web builder."""
+    if not isinstance(s, str):
+        raise argparse.ArgumentTypeError('Use a quoted title ID, e.g. "0004000000F12300".')
     s = s.strip().lower()
     if s.startswith("0x"):
         s = s[2:]
-    if len(s) != 16:
+    # See issue #2 and CHANGELOG.md for HOME Menu and PM launch errors.
+    if not re.fullmatch(r"0004000000[0-9a-f]{4}00", s):
         raise argparse.ArgumentTypeError(
-            f"Title ID must be 16 hex digits (got '{s}', {len(s)} chars)"
+            f"Invalid GBA VC title ID '{s}'. Use 0004000000XXXX00 with four hex digits "
+            "and an unused ID, e.g. 0004000000F12300."
         )
-    try:
-        return int(s, 16)
-    except ValueError as e:
-        raise argparse.ArgumentTypeError(f"Invalid title ID: {e}")
+    return int(s, 16)
 
 SAVE_TYPE_NAMES = {
     "auto":      None,
     "none":      SAVE_NONE,
-    "eeprom8":   SAVE_EEPROM_8,
+    "eeprom4":   SAVE_EEPROM_4,
+    "eeprom8":   SAVE_EEPROM_4,  # Backward-compatible name for chip ID 0.
     "eeprom64":  SAVE_EEPROM_64,
     "flash512":  SAVE_FLASH_512,
     "flash1m":   SAVE_FLASH_1M,
+    "flash1m-no-rtc": SAVE_FLASH_1M_NO_RTC,
+    "flash1m-sanyo-rtc": SAVE_FLASH_1M_SANYO_RTC,
+    "flash1m-sanyo": SAVE_FLASH_1M_SANYO,
     "sram":      SAVE_SRAM_256,
 }
 
@@ -610,6 +706,8 @@ def cmd_build(args: argparse.Namespace) -> int:
         publisher    = args.publisher,
         icon_image   = Path(args.icon).expanduser(),
         banner_image = Path(args.banner).expanduser(),
+        sound = args.sound,
+        sleep_mask = args.sleep_mask,
         save_override = SAVE_TYPE_NAMES[args.save_type],
     )
     build_inject(spec, template)
@@ -654,6 +752,8 @@ def cmd_batch(args: argparse.Namespace) -> int:
                 publisher    = entry.get("publisher", "Unknown"),
                 icon_image   = (base_dir / entry["icon"]).resolve(),
                 banner_image = (base_dir / entry["banner"]).resolve(),
+                sound = (base_dir / entry["sound"]).resolve() if entry.get("sound") else None,
+                sleep_mask = entry.get("sleep_mask"),
                 save_override = SAVE_TYPE_NAMES[entry.get("save_type", "auto")],
             )
             build_inject(spec, template)
@@ -710,7 +810,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--long-title", help="Long description (defaults to --title)")
     p_build.add_argument("-p", "--publisher", default="Homebrew", help="Publisher name")
     p_build.add_argument("--title-id", type=parse_title_id, required=True,
-                         help="16-hex-digit title ID, e.g. 0004000000F00200")
+                         help="Unused GBA VC title ID in the form 0004000000XXXX00, e.g. 0004000000F00200")
     p_build.add_argument("--product-code", default="CTR-N-HMBW",
                          help="Product code, max 16 chars (e.g. CTR-N-EMER)")
     p_build.add_argument("--icon", required=True,
@@ -719,6 +819,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--banner", required=True,
                          help="Path to a banner image (PNG/JPG). "
                               "Auto-letterboxed to 256×128 for the top-screen banner.")
+    p_build.add_argument("--sound", type=Path, help="Banner PCM WAV (16-bit, up to 3 seconds)")
+    p_build.add_argument("--sleep-mask", type=lambda x: int(x, 0), help="Native sleep button mask, e.g. 0x30C")
     p_build.add_argument("--save-type", choices=list(SAVE_TYPE_NAMES.keys()), default="auto",
                          help="Force a save type (default: auto-detect from ROM)")
     p_build.add_argument("--use-donor", action="store_true",
