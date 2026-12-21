@@ -23,6 +23,8 @@ import struct
 import subprocess
 import sys
 import wave
+import unicodedata
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
@@ -389,12 +391,54 @@ def patch_smdh_icons(icon: bytes, badge_large: bytes, badge_small: bytes) -> byt
 
 # ─── Banner ───────────────────────────────────────────────────────────────────
 
+def find_sound(directory: Path, title: str) -> Path:
+    """Select a WAV only when the normalized title matches exactly once."""
+    def key(name):
+        name = unicodedata.normalize("NFKD", name.casefold())
+        name = "".join(c for c in name if not unicodedata.combining(c))
+        return " ".join(re.findall(r"[^\W_]+", name))
+    if not directory.is_dir():
+        raise VcovenError(f"Sound folder not found: {directory}")
+    target = key(title)
+    matches = [p for p in directory.iterdir() if p.is_file() and p.suffix.lower() == ".wav"
+               and target and key(p.stem) == target]
+    if len(matches) != 1:
+        raise VcovenError(f"Found {len(matches)} WAV matches for '{title}'. Select one with --sound.")
+    return matches[0]
+
+
+def write_sound_clip(source: Path, destination: Path, start: float = 0) -> None:
+    """Prepare stereo PCM for HOME Menu (https://3dbrew.org/wiki/CBMD#BCWAV)."""
+    try:
+        with wave.open(str(source), "rb") as audio:
+            rate = audio.getframerate()
+            if (audio.getsampwidth() != 2 or audio.getnchannels() not in (1, 2)
+                    or not 8000 <= rate <= 48000):
+                raise VcovenError("Use a 16-bit mono/stereo PCM WAV, 8–48 kHz.")
+            if not math.isfinite(start) or not 0 <= start < audio.getnframes() / rate:
+                raise VcovenError("The sound start must fall within the track.")
+            audio.setpos(int(start * rate))
+            count = min(rate * 3, audio.getnframes() - audio.tell())
+            frames = audio.readframes(count)
+            channels = audio.getnchannels()
+            if len(frames) != count * channels * 2:
+                raise VcovenError("Truncated WAV file.")
+        if channels == 1:
+            # Duplicate complete little-endian samples, never individual bytes.
+            frames = b"".join(sample * 2 for (sample,) in struct.iter_unpack("2s", frames))
+        with wave.open(str(destination), "wb") as clip:
+            clip.setparams((2, 2, rate, count, "NONE", ""))
+            clip.writeframes(frames)
+    except (wave.Error, OSError, EOFError) as exc:
+        raise VcovenError(f"Invalid WAV file: {exc}") from exc
+
+
 def make_silent_wav(path: Path, duration_sec: float = 1.0) -> None:
     with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
+        w.setnchannels(2)
         w.setsampwidth(2)
         w.setframerate(22050)
-        w.writeframes(b"\x00\x00" * int(22050 * duration_sec))
+        w.writeframes(bytes(4 * int(22050 * min(duration_sec, 3))))
 
 # ─── Donor extraction ─────────────────────────────────────────────────────────
 
@@ -515,6 +559,7 @@ class BuildSpec:
     save_override: Optional[int] = None
     sound: Optional[Path] = None
     sleep_mask: Optional[int] = None
+    sound_start: float = 0
 
 def prepare_gba_header(rom: bytes) -> bytes:
     """Fix the boot complement on standard GBA headers without editing the input file."""
@@ -587,15 +632,9 @@ def build_inject(spec: BuildSpec, template: Template) -> None:
     banner_bnr = work / "banner.bnr"
     load_banner_image(spec.banner_image).save(banner_png)
     if spec.sound:
-        try:
-            with wave.open(str(spec.sound), "rb") as audio:
-                if (audio.getsampwidth() != 2 or audio.getnchannels() not in (1, 2)
-                        or not 8000 <= audio.getframerate() <= 48000
-                        or not 0 < audio.getnframes() <= 3 * audio.getframerate()):
-                    raise VcovenError("Use a 16-bit mono/stereo PCM WAV, 8–48 kHz, up to 3 seconds.")
-        except (wave.Error, OSError, EOFError) as exc:
-            raise VcovenError(f"Invalid WAV file: {exc}") from exc
-        shutil.copyfile(spec.sound, banner_wav)
+        write_sound_clip(spec.sound, banner_wav, spec.sound_start)
+    elif spec.sound_start:
+        raise VcovenError("--sound-start requires --sound or --sound-dir")
     else:
         make_silent_wav(banner_wav)
     bannertool = (
@@ -706,7 +745,8 @@ def cmd_build(args: argparse.Namespace) -> int:
         publisher    = args.publisher,
         icon_image   = Path(args.icon).expanduser(),
         banner_image = Path(args.banner).expanduser(),
-        sound = args.sound,
+        sound = find_sound(args.sound_dir, args.title) if args.sound_dir else args.sound,
+        sound_start = args.sound_start,
         sleep_mask = args.sleep_mask,
         save_override = SAVE_TYPE_NAMES[args.save_type],
     )
@@ -753,6 +793,7 @@ def cmd_batch(args: argparse.Namespace) -> int:
                 icon_image   = (base_dir / entry["icon"]).resolve(),
                 banner_image = (base_dir / entry["banner"]).resolve(),
                 sound = (base_dir / entry["sound"]).resolve() if entry.get("sound") else None,
+                sound_start = float(entry.get("sound_start", 0)),
                 sleep_mask = entry.get("sleep_mask"),
                 save_override = SAVE_TYPE_NAMES[entry.get("save_type", "auto")],
             )
@@ -819,7 +860,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--banner", required=True,
                          help="Path to a banner image (PNG/JPG). "
                               "Auto-letterboxed to 256×128 for the top-screen banner.")
-    p_build.add_argument("--sound", type=Path, help="Banner PCM WAV (16-bit, up to 3 seconds)")
+    sounds = p_build.add_mutually_exclusive_group()
+    sounds.add_argument("--sound", type=Path, help="Banner PCM WAV (16-bit, first 3 seconds by default)")
+    sounds.add_argument("--sound-dir", type=Path, help="Find a WAV matching --title in this folder")
+    p_build.add_argument("--sound-start", type=float, default=0, help="Banner clip start in seconds")
     p_build.add_argument("--sleep-mask", type=lambda x: int(x, 0), help="Native sleep button mask, e.g. 0x30C")
     p_build.add_argument("--save-type", choices=list(SAVE_TYPE_NAMES.keys()), default="auto",
                          help="Force a save type (default: auto-detect from ROM)")

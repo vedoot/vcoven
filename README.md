@@ -319,7 +319,21 @@ To back up a save, use [Checkpoint 4.0 or later](https://github.com/FlagBrew/Che
 
 For a previously installed build, back up the save first. Test the rebuilt CIA under a fresh, unused title ID so the console creates a new container. The new ID has separate save data. VCoven does not migrate existing saves. Save in-game, exit normally through HOME, reopen and verify progress, then repeat after a reboot.
 
-Optional build flags include `--sound FILE.wav` (16-bit mono/stereo PCM, 8–48 kHz, up to three seconds) and `--sleep-mask 0x304` (L+R+Select for games that already support that sleep combination). Batch entries accept `sound` and `sleep_mask`.
+### Run the local web builder
+
+With the CLI tools and Pillow installed, run `python3 -m pip install "Flask>=3.1,<4"` and then `python3 web/local.py` from the repository root. Open [localhost:8765](http://localhost:8765/) and check for the local mode notice. The browser downloads the CIA directly from a loopback server. The build uses temporary files and skips cloud storage, analytics and QR installation.
+
+### Banner art and sound
+
+Selecting a ROM or entering a title automatically fills the icon and banner from the first matching [Libretro GBA entry](https://github.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance). The browser searches the catalog locally and requests the matching artwork from GitHub. The cover is preferred for the icon and the logo for the banner, with title screens and screenshots as fallbacks. Check the edition shown below the title. Use **Search for icon and banner** to choose other artwork without changing the display title, or click either image to upload your own. Manual choices take priority over automatic results. A transparent PNG keeps its alpha channel. The checkerboard is only in the preview.
+
+Check **Show as GBA cartridge** under Banner to fill the cartridge label with the selected artwork. Edges are cropped to preserve the aspect ratio, favoring the upper part of title screens. The area outside the cartridge stays transparent. Uncheck it to restore the original artwork.
+
+For optional game audio, run `python3 web/install_intro.py` once before serving the page. It downloads and verifies the [mGBA WebAssembly runtime](https://github.com/wasm-gaming/mGBA-wasm) (MPL-2.0). Select a ROM and click **Capture title music**. The browser emulates 24 seconds, presses Start once automatically at six seconds, and suggests a clip near the expected title screen. Timing varies by game. Check the screen preview and adjust the three-second clip with the slider. Choose **Silence** to discard the clip. Capture runs only on request, before the build.
+
+Alternatively, choose one audio file or select several and use **Match title**. The browser previews and sends only a stereo WAV clip of up to three seconds. The [HOME Menu banner format](https://3dbrew.org/wiki/CBMD#BCWAV) requires two channels and a maximum of three seconds. Mono sources are duplicated into both channels. To use your own WAV library in the CLI, pass `--sound-dir ./sounds`. The file stem must uniquely match the title after normalization. For example, `Pokemon-Emerald.wav` matches `Pokémon Emerald`. Use `--sound-start 1.5` to begin at 1.5 seconds, or `sound_start` in a batch entry.
+
+Optional build flags include `--sound FILE.wav` (16-bit mono/stereo PCM, 8–48 kHz, up to three seconds are copied) and `--sleep-mask 0x304` (L+R+Select for games that already support that sleep combination). Batch entries accept `sound` and `sleep_mask`.
 
 Run `python3 -m unittest discover -s tests -v` with Pillow installed. The CIA integration test requires the native tools and uses synthetic input.
 

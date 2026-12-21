@@ -295,6 +295,10 @@ def build():
             '-o', output_path,
         ]
 
+        if 'sound' in request.files:
+            sound_path = os.path.join(work_dir, 'sound.wav')
+            request.files['sound'].save(sound_path)
+            cmd.extend(['--sound', sound_path])
         if long_title:
             cmd.extend(['--long-title', long_title])
         if save_type != 'auto':

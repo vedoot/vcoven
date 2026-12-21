@@ -273,7 +273,29 @@ select { cursor: pointer; }
   justify-content: center;
 }
 
-.banner-preview img { width: 100%; height: 100%; object-fit: cover; }
+.banner-preview img { width: 100%; height: 100%; object-fit: contain; background: repeating-conic-gradient(#333 0 25%, #444 0 50%) 0/16px 16px; }
+.upload-zone input { width:100%; height:100%; z-index:1; }
+.upload-zone.small.has-file .upload-icon, .upload-zone.small.has-file .upload-label { display:none; }
+.art-thumb { display:none; margin:auto; height:68px; width:100%; object-fit:contain; }
+.has-file .art-thumb[src] { display:block; }
+#icon-thumb { width:68px; object-fit:cover; border-radius:10px; }
+.cartridge-option { display:flex; align-items:center; gap:6px; cursor:pointer; font-size:12px; color:var(--text-2); }
+.cartridge-option input { width:auto; margin:0; cursor:pointer; }
+.art-remove { background:none; color:var(--text-2); border:none; align-self:center; cursor:pointer; font-size:12px; }
+.art-remove:hover { text-decoration:underline; }
+#art-picker > div:first-child { display:flex; gap:8px; margin-bottom:8px; }
+#art-query { min-width:0; flex:1; }
+#art-games { margin-bottom:8px; }
+#art-preview > div { display:grid; grid-template-columns:1fr 1fr; gap:4px; }
+#art-preview img { grid-column:1/-1; }
+#art-preview button { font-size:11px; padding:6px 2px; }
+.media-btn, #art-preview button { border: 1px solid var(--border); padding: 9px; border-radius: 8px; color: var(--text); background: var(--surface); cursor: pointer; }
+.media-btn:hover, #art-preview button:hover { border-color: var(--accent); }
+#art-preview { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+#art-preview img { display:block; width:100%; height:76px; object-fit:contain; margin-bottom:6px; }
+#sound-controls > * { width:100%; margin-top:6px; }
+#art-games, #sound-list, #sound-input { width:100%; min-width:0; }
+#sound-status { display:block; }
 .banner-placeholder { font-size: 12px; color: var(--text-3); }
 
 /* Metadata preview */
@@ -351,6 +373,19 @@ select { cursor: pointer; }
         </div>
       </div>
 
+      <div class="field">
+        <span class="field-hint" id="art-status" role="status">The first match fills both images automatically. You can also upload your own.</span>
+        <button type="button" class="media-btn" id="art-search" aria-controls="art-picker" aria-expanded="false">Search for icon and banner</button>
+        <div id="art-picker" hidden>
+          <div>
+            <input type="text" id="art-query" aria-label="Search for artwork by game name" placeholder="Game name">
+            <button class="media-btn" type="button" id="art-find">Search</button>
+          </div>
+          <select hidden aria-label="Libretro game" id="art-games"></select>
+          <div id="art-preview"></div>
+        </div>
+      </div>
+
       <div class="upload-row">
         <div class="field">
           <label class="field-label">Icon</label>
@@ -358,8 +393,10 @@ select { cursor: pointer; }
             <input type="file" accept="image/*" id="icon-input">
             <div class="upload-icon">🖼</div>
             <div class="upload-label">48×48 PNG</div>
+            <img class="art-thumb" id="icon-thumb" alt="Selected icon">
             <div class="upload-file" id="icon-file"></div>
           </div>
+          <button class="art-remove" type="button" id="icon-remove" hidden>Remove icon</button>
         </div>
         <div class="field">
           <label class="field-label">Banner</label>
@@ -367,8 +404,11 @@ select { cursor: pointer; }
             <input type="file" accept="image/*" id="banner-input">
             <div class="upload-icon">🏞</div>
             <div class="upload-label">256×128 PNG</div>
+            <img class="art-thumb" id="banner-thumb" alt="Selected banner">
             <div class="upload-file" id="banner-file"></div>
           </div>
+          <label class="cartridge-option"><input type="checkbox" id="banner-cartridge">Show as GBA cartridge</label>
+          <button class="art-remove" type="button" id="banner-remove" hidden>Remove banner</button>
         </div>
       </div>
 
@@ -404,8 +444,20 @@ select { cursor: pointer; }
       </div>
 
       <div class="field">
-        <label class="field-label" for="sound-input">Optional banner sound · 16-bit PCM WAV, up to 3 seconds</label>
-        <input type="file" id="sound-input" accept=".wav">
+        <label class="field-label" for="sound-input">Optional banner sound · up to 3 seconds</label>
+        <button type="button" class="media-btn" id="sound-intro" disabled>Capture title music</button>
+        <span class="field-hint">Preview the title screen and move the slider to choose up to three seconds of music from your ROM.</span>
+        <details><summary class="field-hint" style="cursor:pointer">Choose custom audio instead</summary>
+        <input type="file" id="sound-input" multiple accept="audio/*">
+        <span class="field-hint">Choose one track or several local tracks to match by game title.</span></details>
+        <div id="sound-controls" hidden>
+          <select id="sound-list" aria-label="Sound file"><option value="">Silence</option></select>
+          <button type="button" class="media-btn" id="sound-match" hidden>Match title</button>
+          <canvas id="sound-frame" width="240" height="160" style="max-width:240px" aria-label="Game screen at clip start" hidden></canvas>
+          <input type="range" aria-label="Clip start in seconds" id="sound-start" min="0" step="0.01" hidden>
+          <span class="field-hint" role="status" id="sound-status"></span>
+          <audio controls id="sound-preview" hidden></audio>
+        </div>
       </div>
       <div class="field">
         <label class="field-label">Save Type</label>
@@ -498,7 +550,7 @@ function setupUpload(inputId, zoneId, fileId, type, onLoad) {
     fileLabel.textContent = file.name
     if (onLoad) {
       const reader = new FileReader()
-      reader.onload = (ev) => onLoad(file, ev.target.result)
+      reader.onload = (ev) => { if (input.files[0] === file) { onLoad(file, ev.target.result); checkReady() } }
       if (type === 'image') reader.readAsDataURL(file)
       else reader.readAsArrayBuffer(file)
     }
@@ -510,22 +562,17 @@ setupUpload('rom-input', 'rom-zone', 'rom-file', 'binary', (file, data) => {
   romFile = file
   const sizeMB = (file.size / 1024 / 1024).toFixed(1)
   document.getElementById('meta-rom').textContent = `${file.name} (${sizeMB} MB)`
-  // Auto-fill title from filename
-  const name = file.name.replace(/\.gba$/i, '').replace(/[_-]/g, ' ')
-  if (!document.getElementById('title').value) {
-    document.getElementById('title').value = name
-    updatePreview()
-  }
+
 })
 
 setupUpload('icon-input', 'icon-zone', 'icon-file', 'image', (file, dataUrl) => {
   iconFile = file
+  document.getElementById('icon-thumb').src = dataUrl
   document.getElementById('preview-icon').innerHTML = `<img src="${dataUrl}" alt="icon">`
 })
 
 setupUpload('banner-input', 'banner-zone', 'banner-file', 'image', (file, dataUrl) => {
-  bannerFile = file
-  document.getElementById('preview-banner').innerHTML = `<img src="${dataUrl}" alt="banner">`
+  bannerMedia.setBanner(file, dataUrl)
 })
 
 function updatePreview() {
@@ -623,6 +670,7 @@ async function uploadFile(file, label) {
 }
 
 async function doBuild(wantQr) {
+  if (bannerMedia.local) return bannerMedia.buildLocal()
   const btn = document.getElementById(wantQr ? 'qr-btn' : 'build-btn')
   const status = document.getElementById('build-status')
   btn.disabled = true
@@ -630,10 +678,10 @@ async function doBuild(wantQr) {
 
   const romInput = document.getElementById('rom-input')
   const iconInput = document.getElementById('icon-input')
-  const bannerInput = document.getElementById('banner-input')
+  const selectedBanner = bannerFile
 
-  if (!romInput.files[0] || !iconInput.files[0] || !bannerInput.files[0]) {
-    status.textContent = 'Please upload real files (samples are for preview only).'
+  if (!romInput.files[0] || !iconInput.files[0] || !bannerFile) {
+    status.textContent = 'Select a ROM, icon and banner.'
     status.className = 'build-status error'
     btn.disabled = false
     return
@@ -641,11 +689,10 @@ async function doBuild(wantQr) {
 
   try {
     // Upload files to GCS first (bypasses 32MB Cloud Run limit)
-    const sound = document.getElementById('sound-input').files[0]
-    if (sound && sound.size > 1024 * 1024) throw new Error('Choose a WAV smaller than 1 MiB.')
+    const sound = bannerMedia.getClip()
     const romPath = await uploadFile(romInput.files[0], 'ROM')
     const iconPath = await uploadFile(iconInput.files[0], 'icon')
-    const bannerPath = await uploadFile(bannerInput.files[0], 'banner')
+    const bannerPath = await uploadFile(selectedBanner, 'banner')
     const soundPath = sound ? await uploadFile(sound, 'sound') : undefined
 
     status.textContent = 'Building CIA...'
@@ -784,107 +831,8 @@ function regenTitleId() {
 // Auto-generate on load
 regenTitleId()
 
-// Sample data for preview
-document.getElementById('title').value = 'Pokemon Emerald'
-document.getElementById('long-title').value = 'Pokemon Emerald Version'
-document.getElementById('publisher').value = 'Nintendo'
-document.getElementById('title-id').value = '0004000000BEAD00'
-document.getElementById('product-code').value = 'CTR-N-BPEE'
-
-// Fake a ROM upload
-romFile = { name: 'Pokemon_Emerald.gba', size: 16 * 1024 * 1024 }
-document.getElementById('rom-zone').classList.add('has-file')
-document.getElementById('rom-file').textContent = 'Pokemon_Emerald.gba'
-document.getElementById('meta-rom').textContent = 'Pokemon_Emerald.gba (16.0 MB)'
-
-// Generate a sample icon — Emerald style with gem + rayquaza colors
-const iconCanvas = document.createElement('canvas')
-iconCanvas.width = 48; iconCanvas.height = 48
-const ictx = iconCanvas.getContext('2d')
-// Dark green bg
-const ibg = ictx.createRadialGradient(24, 24, 4, 24, 24, 30)
-ibg.addColorStop(0, '#1e5c3a')
-ibg.addColorStop(1, '#0a2a18')
-ictx.fillStyle = ibg
-ictx.fillRect(0, 0, 48, 48)
-// Emerald gem shape
-ictx.fillStyle = '#3ddc84'
-ictx.beginPath()
-ictx.moveTo(24, 4); ictx.lineTo(40, 16); ictx.lineTo(40, 34); ictx.lineTo(24, 44); ictx.lineTo(8, 34); ictx.lineTo(8, 16)
-ictx.fill()
-// Inner facet
-ictx.fillStyle = '#2ab868'
-ictx.beginPath()
-ictx.moveTo(24, 10); ictx.lineTo(34, 18); ictx.lineTo(34, 32); ictx.lineTo(24, 38); ictx.lineTo(14, 32); ictx.lineTo(14, 18)
-ictx.fill()
-// Highlight
-ictx.fillStyle = 'rgba(255,255,255,0.2)'
-ictx.beginPath()
-ictx.moveTo(24, 10); ictx.lineTo(34, 18); ictx.lineTo(24, 22); ictx.lineTo(14, 18)
-ictx.fill()
-// Border
-ictx.strokeStyle = '#166b3a'
-ictx.lineWidth = 1.5
-ictx.beginPath()
-ictx.moveTo(24, 4); ictx.lineTo(40, 16); ictx.lineTo(40, 34); ictx.lineTo(24, 44); ictx.lineTo(8, 34); ictx.lineTo(8, 16); ictx.closePath()
-ictx.stroke()
-document.getElementById('preview-icon').innerHTML = `<img src="${iconCanvas.toDataURL()}" alt="icon">`
-document.getElementById('icon-zone').classList.add('has-file')
-document.getElementById('icon-file').textContent = 'emerald_icon.png'
-iconFile = true
-
-// Generate a sample banner — cinematic Emerald style
-const bannerCanvas = document.createElement('canvas')
-bannerCanvas.width = 256; bannerCanvas.height = 128
-const bctx = bannerCanvas.getContext('2d')
-// Sky/atmosphere gradient
-const sky = bctx.createLinearGradient(0, 0, 0, 128)
-sky.addColorStop(0, '#0a1628')
-sky.addColorStop(0.4, '#0d3320')
-sky.addColorStop(0.7, '#1a5c3a')
-sky.addColorStop(1, '#0a2a18')
-bctx.fillStyle = sky
-bctx.fillRect(0, 0, 256, 128)
-// Rayquaza-style diagonal streaks
-bctx.strokeStyle = 'rgba(61, 220, 132, 0.15)'
-bctx.lineWidth = 3
-for (let i = 0; i < 8; i++) {
-  bctx.beginPath()
-  bctx.moveTo(-20 + i * 40, 0)
-  bctx.lineTo(20 + i * 40, 128)
-  bctx.stroke()
-}
-// Emerald glow in center
-const glow = bctx.createRadialGradient(128, 64, 10, 128, 64, 80)
-glow.addColorStop(0, 'rgba(61, 220, 132, 0.3)')
-glow.addColorStop(1, 'rgba(61, 220, 132, 0)')
-bctx.fillStyle = glow
-bctx.fillRect(0, 0, 256, 128)
-// Title
-bctx.fillStyle = '#3ddc84'
-bctx.font = 'bold 22px Inter, sans-serif'
-bctx.textAlign = 'center'
-bctx.fillText('POKÉMON', 128, 52)
-bctx.fillStyle = '#a8f0c8'
-bctx.font = '600 14px Inter, sans-serif'
-bctx.letterSpacing = '4px'
-bctx.fillText('E M E R A L D', 128, 74)
-// Subtle bottom line
-bctx.strokeStyle = 'rgba(61, 220, 132, 0.3)'
-bctx.lineWidth = 1
-bctx.beginPath()
-bctx.moveTo(80, 88); bctx.lineTo(176, 88)
-bctx.stroke()
-// Version text
-bctx.fillStyle = 'rgba(168, 240, 200, 0.4)'
-bctx.font = '10px Inter, sans-serif'
-bctx.fillText('VIRTUAL CONSOLE', 128, 102)
-document.getElementById('preview-banner').innerHTML = `<img src="${bannerCanvas.toDataURL()}" alt="banner">`
-document.getElementById('banner-zone').classList.add('has-file')
-document.getElementById('banner-file').textContent = 'emerald_banner.png'
-bannerFile = true
-
 updatePreview()
 </script>
+<script src="public/media.js"></script>
 </body>
 </html>

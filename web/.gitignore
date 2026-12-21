@@ -13,3 +13,6 @@ __pycache__/
 .env
 .env.*
 *-service-account.json
+
+# Optional mGBA runtime (web/install_intro.py)
+/public/mgba/
