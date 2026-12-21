@@ -46,6 +46,10 @@ def build():
         for key, path in [('rom','game.gba'), ('icon','icon.png'), ('banner','banner.png'), ('sound','clip.wav')]:
             if key in request.files:
                 request.files[key].save(work / path)
+        if request.form.get('rotate-cartridge') == 'true':
+            cmd.append('--rotate-cartridge')
+            if request.form.get('cartridge-back'):
+                cmd.append('--cartridge-back=' + request.form['cartridge-back'])
         if 'sound' in request.files:
             cmd.extend(['--sound', 'clip.wav'])
         title = request.form.get('title', '').strip()

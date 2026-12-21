@@ -1,5 +1,5 @@
 // Map sticker coordinates onto the 768 × 384 blank cartridge template.
-function cartridgeBanner(image, shell) {
+function cartridgeBanner(image, shell, color) {
   const canvas = document.createElement('canvas')
   // Keep the shell near its native resolution for high-density displays.
   // The converter downsamples the composition once to 256 × 128 with Lanczos.
@@ -8,15 +8,35 @@ function cartridgeBanner(image, shell) {
   const c = canvas.getContext('2d')
   c.imageSmoothingQuality = 'high'
   c.drawImage(shell,0,0)
+  if (color) {
+    // Apply luminance to the shell before compositing the original label.
+    const pixels = c.getImageData(0,0,canvas.width,canvas.height)
+    const data = pixels.data
+    const rgb = color.match(/../g).map(pair => parseInt(pair,16))
+    const ramp = Array.from({length:256}, (_,v) => rgb.map(channel => {
+      const delta = v - 74
+      if (delta < 0) return channel * v/74
+      return channel + (255-channel) * Math.min(1, delta/160)
+    }))
+    for (let i=0; i<data.length; i+=4) {
+      if (!data[i+3]) continue
+      const shade = ramp[(data[i]+2*data[i+1]+data[i+2]) >> 2]
+      data[i] = shade[0]
+      data[i+1] = shade[1]
+      data[i+2] = shade[2]
+    }
+    c.putImageData(pixels,0,0)
+  }
   c.translate(canvas.width/2,canvas.height/2)
   c.scale(372/345,372/345)
   c.translate(-549.5,-710.5)
 
-  // Cover the original sticker completely, even for a transparent logo.
+  // Keep white paper under transparent artwork, independent of shell tint.
   c.beginPath()
   c.roundRect(330,612,442,233,10)
-  c.fillStyle = '#242631'
+  c.fillStyle = '#fff'
   c.fill()
+  if (!image) return canvas
   c.clip()
   // Fill the rounded sticker without stretching the artwork or adding bars.
   const scale = Math.max(442/image.width,233/image.height)
@@ -81,6 +101,41 @@ const bannerMedia = (() => {
   }
 
   const cartridge = el('banner-cartridge')
+  // Approximate solid shell colors from retail GBA releases.
+  const finishes = [
+    ['Graphite', 'Standard GBA', '505055'],
+    ['Black', 'bit Generations', '25262b'],
+    ['Gray', 'Classic NES Series', '999998'],
+    ['Red', 'Rockman EXE 4 Red Sun', 'df2723'],
+    ['Yellow', 'Famicom Mini Disk System', 'f8c311'],
+    ['Teal', 'Rockman EXE 5 Team of Colonel', '009e87'],
+    ['Blue', 'Rockman EXE 4 Blue Moon', '0877d1'],
+    ['Purple', 'Hikaru no Go 3 · Joy Carry', '7245a8']
+  ]
+  const colors = el('cartridge-colors')
+  const caption = el('shell-caption')
+  let finish = 0, revision = 0
+  function shellColor() {
+    return finish ? finishes[finish][2] : ''
+  }
+  for (const [i,[name,game,front]] of finishes.entries()) {
+    const option = document.createElement('input')
+    option.type = 'radio'
+    option.name = 'shell-color'
+    option.checked = i === finish
+    option.value = front
+    option.title = name + ' · ' + game
+    option.setAttribute('aria-label',option.title)
+    option.style.backgroundColor = '#' + front
+    option.onchange = () => {
+      if (!option.checked) return
+      finish = i
+      caption.textContent = option.title
+      renderBanner()
+    }
+    if (option.checked) caption.textContent = option.title
+    el('shell-swatches').append(option)
+  }
   const shellURL = new URL('cartridge.png', document.currentScript.src)
   let originalBanner, shell
   function loadShell() {
@@ -91,9 +146,23 @@ const bannerMedia = (() => {
     return shell.decode().then(() => shell)
   }
   function renderBanner() {
+    const token = ++revision
+    colors.hidden = !cartridge.checked
+    const tint = shellColor()
+
     const file = el('banner-input').files[0]
     bannerFile = null
-    if (!file || originalBanner?.file !== file) return
+    if (!file || originalBanner?.file !== file) {
+      el('preview-banner').textContent = 'No banner uploaded'
+      if (cartridge.checked) loadShell().then(casing => {
+        if (token !== revision) return
+        const preview = new Image()
+        preview.alt = 'Empty cartridge'
+        preview.src = cartridgeBanner(null,casing,tint).toDataURL()
+        el('preview-banner').replaceChildren(preview)
+      }).catch(() => {})
+      return
+    }
     const {url} = originalBanner
     const show = (output, src) => {
       bannerFile = output
@@ -107,10 +176,11 @@ const bannerMedia = (() => {
     if (!cartridge.checked) return show(file,url)
     checkReady()
     const image = new Image()
-    const current = () => cartridge.checked && el('banner-input').files[0] === file
+    const current = () => token === revision && cartridge.checked && el('banner-input').files[0] === file
     image.onerror = () => {
       if (!current()) return
       cartridge.checked = false
+      colors.hidden = true
       show(file,url)
       status.textContent = 'Could not create cartridge. Try a PNG or JPEG banner.'
     }
@@ -119,7 +189,7 @@ const bannerMedia = (() => {
       try {
         const casing = await loadShell()
         if (!current()) return
-        const canvas = cartridgeBanner(image, casing)
+        const canvas = cartridgeBanner(image, casing,tint)
         canvas.toBlob(blob => {
           if (!current()) return
           if (!blob) return image.onerror()
@@ -128,6 +198,9 @@ const bannerMedia = (() => {
       } catch { image.onerror() }
     }
     image.src = url
+  }
+  function rotates() {
+    return cartridge.checked
   }
   cartridge.onchange = renderBanner
   function setBanner(file,url) {
@@ -144,7 +217,7 @@ const bannerMedia = (() => {
     el(slot + '-remove').hidden = true
     el('preview-' + slot).textContent = slot === 'icon' ? '?' : 'No banner uploaded'
     if (slot === 'icon') iconFile = null
-    else { originalBanner = null; bannerFile = null }
+    else { originalBanner = null; bannerFile = null; if (cartridge.checked) renderBanner() }
     checkReady()
   }
 
@@ -314,10 +387,20 @@ const bannerMedia = (() => {
     for (const [offset,n] of [[20,1],[22,2],[32,4],[34,16]]) bytes.setUint16(offset,n,true)
     const left = decoded.getChannelData(0)
     const right = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : left
-    const pcm = sample => Math.round(Math.min(1,Math.max(-1,sample))*32767)
+    // Linked gain keeps the stereo image intact. Avoid boosting near-silence.
+    let energy = 0
+    for (let i=first; i<first+count; i++) energy += left[i]**2 + right[i]**2
+    const rms = Math.sqrt(energy / (2*count))
+    const gain = rms < 0.002 ? 1 : Math.min(6, 0.24 / rms)
+    const fade = Math.round(rate * 0.008)
     for (let i=0; i<count; i++) {
-      bytes.setInt16(44+i*4,pcm(left[first+i]),true)
-      bytes.setInt16(46+i*4,pcm(right[first+i]),true)
+      const envelope = Math.min(1, i/fade, (count-1-i)/fade)
+      const l = left[first+i]*gain, r = right[first+i]*gain
+      const peak = Math.max(Math.abs(l),Math.abs(r))
+      const limit = peak > 0.75 ? (0.75 + 0.22*Math.tanh((peak-0.75)/0.22))/peak : 1
+      const scale = 32767 * envelope * limit
+      bytes.setInt16(44+i*4,Math.round(l*scale),true)
+      bytes.setInt16(46+i*4,Math.round(r*scale),true)
     }
     clip = new File([bytes.buffer],'clip.wav',{type:'audio/wav'})
     player.src = URL.createObjectURL(clip)
@@ -337,7 +420,7 @@ const bannerMedia = (() => {
     message.textContent = 'Preparing audio…'
     try {
       if (file.size > 20*1024*1024) throw Error()
-      const context = new OfflineAudioContext(1,1,22050)
+      const context = new OfflineAudioContext(2,1,32000)
       const audio = await context.decodeAudioData(await file.arrayBuffer())
       if (token !== generation) return
       decoded = audio
@@ -418,10 +501,11 @@ const bannerMedia = (() => {
       captureWorker.onmessage = ({data}) => {
         if (data.error) { fail(data.error); return }
         stopCapture()
-        const {samples, rate} = data
+        const {samples, right, rate} = data
         screens = data.screens
-        decoded = new AudioBuffer({length:samples.length, sampleRate:rate, numberOfChannels:1})
+        decoded = new AudioBuffer({length:samples.length, sampleRate:rate, numberOfChannels:2})
         decoded.copyToChannel(samples,0)
+        decoded.copyToChannel(right,1)
         start.max = Math.max(0,decoded.duration - clipSeconds)
         start.value = Math.min(Number(start.max),data.start)
         start.hidden = decoded.duration <= clipSeconds
@@ -445,6 +529,10 @@ const bannerMedia = (() => {
     status.textContent = 'Building on this computer…'
     try {
       const form = new FormData()
+      if (rotates()) {
+        form.append('rotate-cartridge','true')
+        if (shellColor()) form.append('cartridge-back',shellColor())
+      }
       for (const key of ['rom','icon','banner']) {
         const file = key === 'banner' ? bannerFile : el(key + '-input').files[0]
         if (!file) throw Error('Select a ROM, icon and banner.')
@@ -472,7 +560,7 @@ const bannerMedia = (() => {
       status.className = 'build-status error'
     } finally { button.disabled = false }
   }
-  return {local, buildLocal, setBanner, getClip() {
+  return {local, buildLocal, setBanner, rotates, shellColor, getClip() {
     if (list.value && !clip) throw Error(message.textContent)
     return clip
   }}

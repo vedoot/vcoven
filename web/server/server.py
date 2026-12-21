@@ -188,6 +188,10 @@ def build_from_gcs():
             '--product-code', product_code,
             '-o', output_path,
         ]
+        if data.get('rotateCartridge') is True:
+            cmd.append('--rotate-cartridge')
+            if data.get('cartridgeBack'):
+                cmd.append('--cartridge-back=' + str(data['cartridgeBack']))
         if sound_path_gcs:
             sound_path = os.path.join(work_dir, 'sound.wav')
             bucket.blob(sound_path_gcs).download_to_filename(sound_path)
@@ -295,6 +299,10 @@ def build():
             '-o', output_path,
         ]
 
+        if request.form.get('rotateCartridge') == 'true':
+            cmd.append('--rotate-cartridge')
+            if request.form.get('cartridgeBack'):
+                cmd.append('--cartridge-back=' + request.form['cartridgeBack'])
         if 'sound' in request.files:
             sound_path = os.path.join(work_dir, 'sound.wav')
             request.files['sound'].save(sound_path)

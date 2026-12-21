@@ -336,6 +336,13 @@ select { cursor: pointer; }
 .art-thumb { display:none; margin:auto; height:68px; width:100%; object-fit:contain; }
 .has-file .art-thumb[src] { display:block; }
 #icon-thumb { width:68px; object-fit:cover; border-radius:10px; }
+#cartridge-colors { margin:12px 0 0; padding:10px 12px; min-width:0; border:1px solid var(--border); border-radius:10px; }
+#cartridge-colors legend { color:var(--text-2); font-size:12px; padding:0 5px; }
+#shell-swatches { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:8px 4px; justify-items:center; }
+#shell-swatches input { appearance:none; cursor:pointer; width:min(100%,27px); aspect-ratio:1; height:auto; padding:0; margin:0; border-radius:50%; border:1px solid #ffffff40; }
+#shell-swatches input:checked { outline:2px solid var(--accent); outline-offset:2px; }
+#shell-swatches input:focus-visible { outline:2px solid var(--text); outline-offset:2px; }
+#shell-caption { margin-top:11px; font-size:12px; color:var(--text); text-align:center; }
 .cartridge-option { display:flex; align-items:center; gap:6px; cursor:pointer; font-size:12px; color:var(--text-2); }
 .cartridge-option input { width:auto; margin:0; cursor:pointer; }
 .art-remove { background:none; color:var(--text-2); border:none; align-self:center; cursor:pointer; font-size:12px; }
@@ -562,7 +569,7 @@ select { cursor: pointer; }
       <div class="field">
         <label class="field-label" for="sound-input">Optional banner sound · up to 3 seconds</label>
         <button type="button" class="media-btn" id="sound-intro" disabled>Capture title music</button>
-        <span class="field-hint">Preview the title screen and move the slider to choose up to three seconds of music from your ROM.</span>
+        <span class="field-hint">Preview the title screen and move the slider to choose up to three seconds of music. Capture adjusts the volume for HOME Menu playback.</span>
         <details><summary class="field-hint" style="cursor:pointer">Choose custom audio instead</summary>
         <input type="file" id="sound-input" multiple accept="audio/*">
         <span class="field-hint">Choose one track or several local tracks to match by game title.</span></details>
@@ -629,6 +636,12 @@ select { cursor: pointer; }
       </div>
 
       <div class="preview-label" style="margin-top: 20px;">Banner Preview</div>
+      <fieldset id="cartridge-colors" hidden>
+        <legend>Cartridge color</legend>
+        <div id="shell-swatches"></div>
+        <div id="shell-caption" aria-live="polite"></div>
+        <div class="field-hint" style="text-align:center;margin-top:6px">The cartridge rotates on the 3DS HOME Menu.</div>
+      </fieldset>
       <div class="banner-preview" id="preview-banner">
         <div class="banner-placeholder">No banner uploaded</div>
       </div>
@@ -929,6 +942,8 @@ async function doBuild(wantQr) {
   const romInput = document.getElementById('rom-input')
   const iconInput = document.getElementById('icon-input')
   const selectedBanner = bannerFile
+  const rotateCartridge = bannerMedia.rotates()
+  const cartridgeBack = rotateCartridge ? bannerMedia.shellColor() : undefined
 
   if (!romInput.files[0] || !iconInput.files[0] || !bannerFile) {
     status.textContent = 'Select a ROM, icon and banner.'
@@ -958,6 +973,8 @@ async function doBuild(wantQr) {
         iconPath,
         bannerPath,
         soundPath,
+        rotateCartridge,
+        cartridgeBack,
         title: document.getElementById('title').value,
         longTitle: document.getElementById('long-title').value,
         publisher: document.getElementById('publisher').value,

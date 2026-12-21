@@ -391,6 +391,54 @@ def patch_smdh_icons(icon: bytes, badge_large: bytes, badge_small: bytes) -> byt
 
 # ─── Banner ───────────────────────────────────────────────────────────────────
 
+def animated_cartridge(image, back_color=None) -> bytes:
+    """Use the prepared front and optionally tint the molded back and edges."""
+    from PIL import Image
+    model = (TEMPLATE_DIR / "cartridge.cgfx").read_bytes()
+    marker = bytes([15]) * (256 * 128 * 2)
+    if image.size != (256, 128) or model.count(marker) != 1:
+        raise VcovenError("Invalid cartridge model or texture size.")
+    pixels = image.convert("RGBA").transpose(Image.Transpose.FLIP_TOP_BOTTOM).load()
+    texture = bytearray(len(marker))
+    for y in range(128):
+        for x in range(256):
+            r, g, b, a = pixels[x,y]
+            tile = (y // 8) * 32 + x // 8
+            offset = 2 * (64 * tile + TILE_MORTON_LUT[(y % 8) * 8 + x % 8])
+            texture[offset] = (b & 0xf0) | (a >> 4)
+            texture[offset+1] = (r & 0xf0) | (g >> 4)
+    side = bytes.fromhex("5f55")
+    if back_color:
+        if not isinstance(back_color, str) or not re.fullmatch(r'[0-9a-fA-F]{6}', back_color):
+            raise VcovenError("Cartridge back color must be six RGB hex digits.")
+        rgb = bytes.fromhex(back_color)
+        # RGBA4 is stored as BA, RG. Map each shade of the original molded
+        # plastic to a new shade without changing the UVs or the alpha channel.
+        def tint(value):
+            def channel(c):
+                if value <= 6:
+                    return round(c * value / (6 * 17))
+                return round((c + (255-c)*(value-6)/9) / 17)
+            r, g, b = map(channel, rgb)
+            return bytes([(b << 4) | 15, (r << 4) | g])
+        ramp = [tint(v) for v in range(16)]
+        side = ramp[6]
+        end = model.index(marker)
+        rear = bytearray(model[end-len(marker):end])
+        for i in range(0, len(rear), 2):
+            shade = rear[i+1] & 15
+            ba, rg = ramp[shade]
+            rear[i] = (ba & 0xf0) | (rear[i] & 15)
+            rear[i+1] = rg
+        model = model[:end-len(marker)] + rear + model[end:]
+    # Reserve two 8x8 tiles in the unused left margin for the side color.
+    # The side UVs straddle the horizontal seam at (4,64).
+    for row in (7, 8):
+        start = row * 32 * 128
+        texture[start:start+128] = side * 64
+    return model.replace(marker, texture, 1)
+
+
 def find_sound(directory: Path, title: str) -> Path:
     """Select a WAV only when the normalized title matches exactly once."""
     def key(name):
@@ -560,6 +608,8 @@ class BuildSpec:
     sound: Optional[Path] = None
     sleep_mask: Optional[int] = None
     sound_start: float = 0
+    rotate_cartridge: bool = False
+    cartridge_back: Optional[str] = None
 
 def prepare_gba_header(rom: bytes) -> bytes:
     """Fix the boot complement on standard GBA headers without editing the input file."""
@@ -630,7 +680,14 @@ def build_inject(spec: BuildSpec, template: Template) -> None:
     banner_png = work / "banner.png"
     banner_wav = work / "banner.wav"
     banner_bnr = work / "banner.bnr"
-    load_banner_image(spec.banner_image).save(banner_png)
+    banner = load_banner_image(spec.banner_image)
+    if spec.rotate_cartridge:
+        model_path = work / "cartridge.cgfx"
+        model_path.write_bytes(animated_cartridge(banner, spec.cartridge_back))
+        artwork = ["-ci", str(model_path)]
+    else:
+        banner.save(banner_png)
+        artwork = ["-i", str(banner_png)]
     if spec.sound:
         write_sound_clip(spec.sound, banner_wav, spec.sound_start)
     elif spec.sound_start:
@@ -643,7 +700,7 @@ def build_inject(spec: BuildSpec, template: Template) -> None:
         else find_tool("bannertool")
     )
     run_cmd([bannertool, "makebanner",
-             "-i", str(banner_png), "-a", str(banner_wav), "-o", str(banner_bnr)],
+             *artwork, "-a", str(banner_wav), "-o", str(banner_bnr)],
             "bannertool: makebanner")
 
     # Pack ExeFS in pure Python.
@@ -747,6 +804,8 @@ def cmd_build(args: argparse.Namespace) -> int:
         banner_image = Path(args.banner).expanduser(),
         sound = find_sound(args.sound_dir, args.title) if args.sound_dir else args.sound,
         sound_start = args.sound_start,
+        rotate_cartridge = args.rotate_cartridge,
+        cartridge_back = args.cartridge_back,
         sleep_mask = args.sleep_mask,
         save_override = SAVE_TYPE_NAMES[args.save_type],
     )
@@ -794,6 +853,8 @@ def cmd_batch(args: argparse.Namespace) -> int:
                 banner_image = (base_dir / entry["banner"]).resolve(),
                 sound = (base_dir / entry["sound"]).resolve() if entry.get("sound") else None,
                 sound_start = float(entry.get("sound_start", 0)),
+                rotate_cartridge = entry.get("rotate_cartridge") is True,
+                cartridge_back = entry.get("cartridge_back"),
                 sleep_mask = entry.get("sleep_mask"),
                 save_override = SAVE_TYPE_NAMES[entry.get("save_type", "auto")],
             )
@@ -860,6 +921,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--banner", required=True,
                          help="Path to a banner image (PNG/JPG). "
                               "Auto-letterboxed to 256×128 for the top-screen banner.")
+    p_build.add_argument("--rotate-cartridge", action="store_true",
+                         help="Experimental 3D rotation for a precomposed cartridge banner")
+    p_build.add_argument("--cartridge-back", help="Tint the rotating shell back and edges (RRGGBB)")
     sounds = p_build.add_mutually_exclusive_group()
     sounds.add_argument("--sound", type=Path, help="Banner PCM WAV (16-bit, first 3 seconds by default)")
     sounds.add_argument("--sound-dir", type=Path, help="Find a WAV matching --title in this folder")

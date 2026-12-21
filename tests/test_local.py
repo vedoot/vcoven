@@ -19,9 +19,12 @@ class LocalBuilderTests(unittest.TestCase):
         self.assertNotIn('googletagmanager.com', page)
         self.assertNotIn('id="web-search"', page)
         for control in ['art-search','art-query','icon-remove','banner-remove','icon-thumb','banner-thumb','banner-cartridge',
-                        'sound-intro','sound-frame']:
+                        'cartridge-colors','shell-swatches','sound-intro','sound-frame']:
             self.assertIn(f'id="{control}"', page)
 
+        self.assertLess(page.index('id="cartridge-colors"'), page.index('id="preview-banner"'))
+        self.assertNotIn('id="rotate-cartridge"', page)
+        self.assertNotIn('id="rotation-options"', page)
         self.assertNotIn('id="sound-skip"', page)
         self.assertLess(page.index('id="art-search"'), page.index('id="icon-zone"'))
         self.assertLess(page.index('id="art-search"'), page.index('id="banner-zone"'))

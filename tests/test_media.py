@@ -1,3 +1,4 @@
+import struct
 import tempfile
 import unittest
 import wave
@@ -69,3 +70,49 @@ class MediaTests(unittest.TestCase):
             self.assertEqual(wav.getnchannels(), 2)
             self.assertEqual(wav.getnframes(), 22050)
             self.assertEqual(wav.readframes(22050), bytes(88200))
+
+    def test_cartridge_uses_home_menu_rotation_and_packs_rgba4(self):
+        template = (vc.TEMPLATE_DIR / 'cartridge.cgfx').read_bytes()
+        self.assertEqual(template, (vc.SCRIPT_DIR / 'web/server/template/cartridge.cgfx').read_bytes())
+        self.assertEqual(template[:4], b'CGFX')
+        self.assertEqual(len(template), struct.unpack_from('<I', template, 12)[0])
+        self.assertLessEqual(len(template), 0x80000)
+        self.assertIn(b'CMDL', template)
+        self.assertNotIn(b'CANM', template)
+        offset = template.index(bytes([15]) * 65536)
+        self.assertEqual(offset % 128, 0)
+        img = Image.new('RGBA', (256, 128))
+        img.putpixel((0,127), (0x12,0x34,0x56,0x78))
+        img.putpixel((255,0), (0xfa,0xbc,0xde,0xf0))
+        model = vc.animated_cartridge(img)
+        self.assertEqual(model[:offset], template[:offset])
+        expected = bytearray(bytes.fromhex('5713') + bytes(65532) + bytes.fromhex('dffb'))
+        for row in (7, 8):
+            start = row * 4096
+            expected[start:start+128] = bytes.fromhex('5f55') * 64
+        self.assertEqual(model[offset:offset+65536], expected)
+        # The photo precedes the front in vertically flipped texture storage.
+        rear = model[offset-65536:offset]
+        self.assertEqual(len(rear), 65536)
+        self.assertGreater(len(set(rear)), 8)
+        self.assertEqual(template.count(struct.pack('<ff', 4/256, 0.25)), 56)
+        # The positive-X rear vertex must sample the left edge of the photo.
+        rear_corner = struct.pack('<ff', 0.5 - 16.4/33.2, 0.75 - (5.95-0.05)/38.6)
+        self.assertIn(rear_corner, model[:offset-65536])
+        self.assertEqual(model[offset+65536:], template[offset+65536:])
+        with self.assertRaises(vc.VcovenError):
+            vc.animated_cartridge(Image.new('RGBA', (128, 128)))
+
+    def test_shell_tint_only_changes_reverse_and_sides(self):
+        banner = Image.new('RGBA', (256, 128), (100, 120, 240, 255))
+        original = vc.animated_cartridge(banner)
+        tinted = vc.animated_cartridge(banner, '009e87')
+        offset = (vc.TEMPLATE_DIR / 'cartridge.cgfx').read_bytes().index(bytes([15])*65536)
+        self.assertNotEqual(original[offset-65536:offset], tinted[offset-65536:offset])
+        expected = bytearray(original[offset:])
+        for row in (7, 8):
+            start = row * 4096
+            expected[start:start+128] = bytes.fromhex('8f09') * 64
+        self.assertEqual(tinted[offset:], expected)
+        with self.assertRaises(vc.VcovenError):
+            vc.animated_cartridge(banner, 'oops')
